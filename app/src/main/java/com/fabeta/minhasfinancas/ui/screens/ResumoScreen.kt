@@ -3,6 +3,15 @@
 package com.fabeta.minhasfinancas.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import com.fabeta.minhasfinancas.data.Historico
+import com.fabeta.minhasfinancas.data.MesRegistrado
+import com.fabeta.minhasfinancas.ui.dataCurta
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -76,7 +85,6 @@ import java.time.YearMonth
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-const val PERIODO_MIN = -6
 const val PERIODO_MAX = 12
 
 /** Tela principal: o planejamento de cada pagamento do mês, como na planilha. */
@@ -88,11 +96,24 @@ fun ResumoScreen(
     onEditConta: (Conta) -> Unit,
     onEditLancamento: (Lancamento) -> Unit,
     onAbrirInfo: () -> Unit,
+    onRecalcular: (YearMonth) -> Unit,
 ) {
     val d = st.data
     val p = st.period
     val ym = st.month
-    val blocos = remember(d, ym) { Plano.blocos(d, ym) }
+    // Mês que já terminou: mostra como ficou registrado. Mês atual e futuros: calculados na hora.
+    val registro = d.historico.firstOrNull { it.mes == ym }
+    val blocos = remember(d, ym) { Historico.blocos(d, ym) }
+    val agora = YearMonth.now()
+    val inicio = d.instaladoEm ?: agora
+    val periodoMin = minOf(0, (inicio.year - agora.year) * 12 + inicio.monthValue - agora.monthValue)
+    var verAnteriores by remember { mutableStateOf(false) }
+    if (verAnteriores) {
+        MesesAnterioresDialog(d.historico, inicio, onDismiss = { verAnteriores = false }) { m ->
+            verAnteriores = false
+            onPeriod((m.year - agora.year) * 12 + m.monthValue - agora.monthValue)
+        }
+    }
     val n = blocos.size
     var q by rememberSaveable { mutableIntStateOf(Plano.blocoAtual(blocos, LocalDate.now().dayOfMonth)) }
     var pickFor by remember { mutableStateOf<String?>(null) }
@@ -109,7 +130,7 @@ fun ResumoScreen(
     }
     val idx: Int? = if (whole || n == 1) null else qi
 
-    val history = remember(d, ym, idx) { (0 until 6).map { Plano.totais(d, ym.plusMonths(it.toLong()), idx) } }
+    val history = remember(d, ym, idx) { (0 until 6).map { Historico.totais(d, ym.plusMonths(it.toLong()), idx) } }
     val slices = remember(shown) { Plano.topWithOthers(Plano.fatias(shown), 7) }
     val ativas = remember(d, ym, idx) {
         d.contas.filter { (idx == null || it.bloco.coerceIn(0, n - 1) == idx) && it.parcelaEm(ym) != null }
@@ -133,7 +154,7 @@ fun ResumoScreen(
     }
 
     val chips = rememberLazyListState()
-    LaunchedEffect(Unit) { chips.scrollToItem((p - PERIODO_MIN - 1).coerceAtLeast(0)) }
+    LaunchedEffect(Unit) { chips.scrollToItem((p - periodoMin).coerceAtLeast(0)) }
 
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -142,8 +163,15 @@ fun ResumoScreen(
     ) {
         item {
             LazyRow(state = chips, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items((PERIODO_MAX - PERIODO_MIN + 1)) { k ->
-                    val i = PERIODO_MIN + k
+                item {
+                    AssistChip(
+                        onClick = { verAnteriores = true },
+                        label = { Text("Meses anteriores") },
+                        leadingIcon = { Icon(Icons.Filled.DateRange, null, Modifier.size(18.dp)) },
+                    )
+                }
+                items((PERIODO_MAX - periodoMin + 1)) { k ->
+                    val i = periodoMin + k
                     FilterChip(
                         selected = i == p,
                         onClick = { onPeriod(i) },
@@ -193,7 +221,29 @@ fun ResumoScreen(
             )
         }
 
-        if (shown.all { it.entrada == 0.0 } && d.contas.isEmpty()) {
+        if (registro != null) {
+            item {
+                SectionCard("Mês fechado") {
+                    Text(
+                        "Este é o resumo de ${monthLabel(ym)} como ficou registrado em ${dataCurta(registro.registradoEm)}. " +
+                            "Mudanças feitas depois nas contas não alteram este mês.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    var confirmar by remember(ym) { mutableStateOf(false) }
+                    TextButton(onClick = { if (confirmar) { onRecalcular(ym); confirmar = false } else confirmar = true }) {
+                        Text(if (confirmar) "Toque de novo para recalcular" else "Recalcular com os dados atuais")
+                    }
+                    if (confirmar) {
+                        Text(
+                            "Use se você corrigiu algum lançamento deste mês. O registro antigo é substituído.",
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (registro == null && shown.all { it.entrada == 0.0 } && d.contas.isEmpty()) {
             item {
                 SectionCard("Comece pela aba Info") {
                     Text(
@@ -492,4 +542,51 @@ private fun ParcelaLancRow(l: Lancamento, onIcon: (String) -> Unit, onEdit: (Lan
         else "Parcela ${l.parcela} de ${l.parcelas} • faltam $left • termina em ${monthShort(end)}/${end.year % 100}"
         Text(txt, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+}
+
+/** Lista dos meses registrados desde a instalação, com a sobra ou falta de cada um. */
+@Composable
+private fun MesesAnterioresDialog(
+    historico: List<MesRegistrado>,
+    inicio: YearMonth,
+    onDismiss: () -> Unit,
+    onAbrir: (YearMonth) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Meses anteriores") },
+        text = {
+            if (historico.isEmpty()) {
+                Text(
+                    "Ainda não há meses fechados. A partir de ${monthLabel(inicio)}, cada mês que terminar fica registrado aqui, " +
+                        "do jeito que estava.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            } else {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    historico.sortedByDescending { it.mes }.forEachIndexed { i, r ->
+                        if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(
+                            Modifier.fillMaxWidth().clickable { onAbrir(r.mes) }.padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(monthLabel(r.mes), fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "Entrada ${brl(r.entrada)} • contas ${brl(r.contas)}",
+                                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Text(
+                                (if (r.sobra >= 0) "Sobra " else "Falta ") + brl(abs(r.sobra)),
+                                color = if (r.sobra >= 0) IncomeColor else ExpenseColor,
+                                fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Fechar") } },
+    )
 }

@@ -17,6 +17,7 @@ import com.fabeta.minhasfinancas.data.PlanilhaEnvio
 import com.fabeta.minhasfinancas.data.GoogleAuth
 import com.fabeta.minhasfinancas.data.GoogleApiException
 import com.fabeta.minhasfinancas.data.GoogleSheets
+import com.fabeta.minhasfinancas.data.Historico
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -56,6 +57,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val d = withContext(Dispatchers.IO) { storage.load() }
             _state.update { it.copy(data = d, loaded = true) }
+            registrarMeses()
             // Ficou algo sem enviar para a planilha (ex.: sem internet)? Tenta ao abrir o app.
             if (d.planilha.conectada && d.planilha.pendente) agendarEnvio(1000)
         }
@@ -267,7 +269,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun excluirGrupo(grupo: String) = edit { d -> d.copy(lancamentos = d.lancamentos.filterNot { it.grupo == grupo }) }
 
-    fun selectPeriod(p: Int) = _state.update { it.copy(period = p) }
+    fun selectPeriod(p: Int) {
+        _state.update { it.copy(period = p) }
+        registrarMeses()
+    }
+
+    /** Guarda os meses que terminaram (desde a instalação). Roda ao abrir o app e ao trocar de mês. */
+    fun registrarMeses() {
+        val d = _state.value.data
+        val novo = Historico.registrar(d)
+        if (novo !== d) edit { Historico.registrar(it) }
+    }
+
+    /** Refaz o registro de um mês fechado com os dados de agora (ex.: corrigiu um lançamento antigo). */
+    fun recalcularMes(m: YearMonth) = edit { d ->
+        d.copy(historico = (d.historico.filterNot { it.mes == m } + Historico.foto(d, m)).sortedBy { it.mes })
+    }
     fun setCategoryFilter(cat: String?) = _state.update { it.copy(categoryFilter = cat) }
     fun aviso(m: String) = _state.update { it.copy(message = m) }
     fun dismissMessage() = _state.update { it.copy(message = null) }

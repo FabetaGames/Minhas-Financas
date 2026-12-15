@@ -107,6 +107,7 @@ object Planilha {
             .filter { o -> nomesCartao.none { it.equals(o, ignoreCase = true) } }
             .forEach { abas += abaCartao(d, it, null, mes, hoje) }
         abas += lancamentos(d)
+        abas += mesesAnteriores(d, mes)
         // Nomes de aba não podem repetir nem passar de 100 caracteres.
         val vistos = mutableSetOf<String>()
         return abas.map { a ->
@@ -422,6 +423,56 @@ object Planilha {
             "Lançamentos", g.valores(), g.estilos,
             mapOf(1 to 95, 2 to 95, 3 to 240, 4 to 130, 5 to 130, 6 to 80, 7 to 110, 8 to 70, 9 to 130), congelar = 1,
         )
+    }
+
+    // ------------------------------------------------------------------ Meses anteriores
+
+    private fun mesesAnteriores(d: AppData, mes: YearMonth): Aba {
+        val g = Grade()
+        g.set(0, 1, "Meses anteriores")
+        g.st(Estilo(a1(0, 1, 1, 5), bold = true, size = 14, merge = true))
+        val cab = listOf("Mês", "Entrada", "Contas", "Sobra / Falta", "Registrado em")
+        cab.forEachIndexed { k, t -> g.set(2, 1 + k, t) }
+        g.st(Estilo(a1(2, 1, 1, cab.size), bg = VERDE, fg = "#FFFFFF", bold = true, align = "center"))
+        val lista = d.historico.sortedByDescending { it.mes }
+        lista.forEachIndexed { i, r ->
+            val row = 3 + i
+            g.set(row, 1, nomeMes(r.mes)); g.set(row, 2, r.entrada); g.set(row, 3, r.contas)
+            g.set(row, 4, "=C${row + 1}-D${row + 1}"); g.set(row, 5, r.registradoEm)
+            if (i % 2 == 1) g.st(Estilo(a1(row, 1, 1, cab.size), bg = CINZA))
+        }
+        if (lista.isEmpty()) {
+            g.set(3, 1, "Cada mês que terminar fica registrado aqui, do jeito que estava (desde ${nomeMes(d.instaladoEm ?: mes)}).")
+            g.st(Estilo(a1(3, 1, 1, cab.size), italic = true, fg = "#80868B", merge = true))
+        } else {
+            val n = lista.size
+            g.st(Estilo(a1(3, 2, n, 3), fmt = MOEDA))
+            g.st(Estilo(a1(3, 4, n, 1), sinal = true, bold = true))
+            g.st(Estilo(a1(3, 5, n, 1), fmt = DATA, align = "center"))
+            g.st(Estilo(a1(2, 1, n + 1, cab.size), border = "box"))
+            // Detalhe de cada mês: os pagamentos e as contas, como ficaram registrados
+            var r = 3 + n + 2
+            lista.forEach { m ->
+                g.set(r, 1, nomeMes(m.mes))
+                g.st(Estilo(a1(r, 1, 1, 5), bg = AZUL, fg = "#FFFFFF", bold = true, merge = true))
+                r++
+                m.blocos.forEach { b ->
+                    g.set(r, 1, tituloBloco(b.titulo, b.dia)); g.set(r, 2, b.entrada); g.set(r, 3, b.total); g.set(r, 4, b.sobra)
+                    g.st(Estilo(a1(r, 1, 1, 4), bold = true, bg = AZUL_CLARO))
+                    g.st(Estilo(a1(r, 2, 1, 3), fmt = MOEDA))
+                    g.st(Estilo(a1(r, 4), sinal = true))
+                    r++
+                    b.itens.forEach { it ->
+                        g.set(r, 1, "   " + it.nome); g.set(r, 3, it.valor); g.set(r, 5, it.detalhe.ifBlank { null })
+                        g.st(Estilo(a1(r, 3), fmt = MOEDA))
+                        g.st(Estilo(a1(r, 5), fg = "#5F6368", italic = true))
+                        r++
+                    }
+                }
+                r++
+            }
+        }
+        return Aba("Meses anteriores", g.valores(), g.estilos, mapOf(1 to 20, 2 to 220, 3 to 120, 4 to 120, 5 to 130, 6 to 160), congelar = 3)
     }
 
     private fun fmtPct(v: Double) = if (v % 1.0 == 0.0) v.toLong().toString() else v.toString().replace('.', ',')

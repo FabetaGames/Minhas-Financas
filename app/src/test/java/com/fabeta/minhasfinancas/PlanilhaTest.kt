@@ -45,7 +45,7 @@ class PlanilhaTest {
     private fun abas() = Planilha.abas(dados(), hoje, LocalDateTime.of(2026, 12, 15, 9, 0))
 
     @Test fun nomesDasAbas() {
-        assertEquals(listOf("info", "Despesas do Mês", "Cartão NuBank", "Empréstimo", "Lançamentos"), abas().map { it.nome })
+        assertEquals(listOf("info", "Despesas do Mês", "Cartão NuBank", "Empréstimo", "Lançamentos", "Meses anteriores"), abas().map { it.nome })
     }
 
     @Test fun a1() {

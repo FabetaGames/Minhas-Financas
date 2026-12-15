@@ -180,6 +180,8 @@ data class AppData(
     val configurado: Boolean = false,
     val cartoes: List<Cartao> = emptyList(),
     val planilha: PlanilhaConfig = PlanilhaConfig(),
+    val instaladoEm: YearMonth? = null, // mês em que o app começou a ser usado
+    val historico: List<MesRegistrado> = emptyList(), // meses que já terminaram, como estavam
 ) {
     /** Lançamentos do mês, incluindo os que se repetem. */
     fun lancamentosDoMes(ym: YearMonth): List<Lancamento> = lancamentos.mapNotNull { it.em(ym) }
@@ -238,6 +240,8 @@ object Json {
                         .put("diaFechamento", c.diaFechamento).put("diaVencimento", c.diaVencimento))
                 }
             })
+            d.instaladoEm?.let { put("instaladoEm", it.toString()) }
+            put("historico", Historico.toJson(d.historico))
             put("planilha", JSONObject().apply {
                 put("url", d.planilha.url); put("token", d.planilha.token); put("ultimoEnvio", d.planilha.ultimoEnvio)
                 put("erro", d.planilha.erro); put("pendente", d.planilha.pendente)
@@ -336,7 +340,11 @@ object Json {
             pl.optString("modo"), pl.optString("planilhaId"), pl.optString("planilhaUrl"),
             pl.optJSONArray("abasGoogle")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
         )
-        return AppData(perfil, contas, lanc, o.optBoolean("configurado", contas.isNotEmpty() || lanc.isNotEmpty()), cartoes, planilha)
+        return AppData(
+            perfil, contas, lanc, o.optBoolean("configurado", contas.isNotEmpty() || lanc.isNotEmpty()), cartoes, planilha,
+            instaladoEm = o.optString("instaladoEm").takeIf { it.isNotBlank() }?.let { runCatching { YearMonth.parse(it) }.getOrNull() },
+            historico = Historico.fromJson(o.optJSONArray("historico")),
+        )
     }
 }
 

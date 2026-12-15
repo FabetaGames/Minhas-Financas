@@ -201,6 +201,7 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
                     onEditConta = { editConta = it to false },
                     onEditLancamento = abrirLanc,
                     onAbrirInfo = { tabName = Tab.INFO.name; infoSub = 0 },
+                    onRecalcular = vm::recalcularMes,
                 )
                 Tab.LEDGER -> LancamentosScreen(st, onCategoryFilter = vm::setCategoryFilter, onEdit = abrirLanc, onEditCartao = { editCartao = (it ?: Cartao()) to (it == null) })
                 Tab.INFO -> InfoScreen(st, infoSub, { infoSub = it }, vm::setPerfil, { editConta = it to false }) {
