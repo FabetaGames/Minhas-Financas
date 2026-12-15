@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "MinhasFinancas"
-include ':app'
+include(":app")

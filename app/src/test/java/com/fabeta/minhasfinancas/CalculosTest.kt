@@ -1,0 +1,98 @@
+package com.fabeta.minhasfinancas
+
+import com.fabeta.minhasfinancas.data.AppData
+import com.fabeta.minhasfinancas.data.Conta
+import com.fabeta.minhasfinancas.data.Frequencia
+import com.fabeta.minhasfinancas.data.Kind
+import com.fabeta.minhasfinancas.data.Lancamento
+import com.fabeta.minhasfinancas.data.Pagamentos
+import com.fabeta.minhasfinancas.data.Perfil
+import com.fabeta.minhasfinancas.data.PerfilAutonomo
+import com.fabeta.minhasfinancas.data.PerfilClt
+import com.fabeta.minhasfinancas.data.Plano
+import com.fabeta.minhasfinancas.data.Salario
+import com.fabeta.minhasfinancas.data.TipoConta
+import com.fabeta.minhasfinancas.data.TipoTrabalho
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+import java.time.LocalDate
+import java.time.YearMonth
+
+class CalculosTest {
+    private val e = 0.01
+
+    @Test fun inss2026() {
+        assertEquals(121.57, Salario.inss(1621.0), e)
+        assertEquals(988.09, Salario.inss(8475.55), e)
+        assertEquals(988.09, Salario.inss(10000.0), e) // teto
+    }
+
+    @Test fun irComReducao() {
+        // Exemplo da Receita: rendimento de R$ 6.300 tem redução de R$ 139,81
+        val inss = Salario.inss(6300.0)
+        val r = Salario.ir(6300.0, inss, 0, 0.0)
+        assertEquals(139.81, r.reducao, e)
+        assertEquals(496.00, r.ir, e)
+        assertEquals(0.0, Salario.ir(5000.0, Salario.inss(5000.0), 0, 0.0).ir, e) // isento até 5 mil
+    }
+
+    @Test fun cltComoNaPlanilha() {
+        // Aba "info": bruto R$ 2.410,83, periculosidade R$ 723,25, adiantamento de 40% no dia 15.
+        val c = PerfilClt(bruto = 2410.83, periculosidade = true, diaPagamento = 1, adiantamento = true, diaAdiantamento = 15, pctAdiantamento = 40.0)
+        val h = Salario.clt(c)
+        assertEquals(723.25, h.adicionais.first { it.first.startsWith("Periculosidade") }.second, e)
+        assertEquals(264.69, h.inss, e)
+        assertEquals(0.0, h.ir.ir, e)
+        val pags = Pagamentos.doMes(Perfil(clt = c), YearMonth.of(2026, 12))
+        assertEquals(listOf(1, 15), pags.map { it.dia })
+        assertEquals(964.33, pags[1].valor, e)
+        assertEquals(h.liquido - 964.33, pags[0].valor, e)
+    }
+
+    @Test fun autonomoDiarioContaDiasUteis() {
+        // Dezembro de 2026 começa numa terça: 11 dias úteis até o dia 15 e 12 depois.
+        val p = Perfil(tipo = TipoTrabalho.AUTONOMO, autonomo = PerfilAutonomo(valor = 150.0, frequencia = Frequencia.DIARIO, diasPorSemana = 5))
+        val pags = Pagamentos.doMes(p, YearMonth.of(2026, 12))
+        assertEquals(1650.0, pags[0].valor, e)
+        assertEquals(1800.0, pags[1].valor, e)
+    }
+
+    @Test fun autonomoSemanalNaSexta() {
+        // Sextas de dezembro de 2026: 4, 11 | 18, 25
+        val p = Perfil(tipo = TipoTrabalho.AUTONOMO, autonomo = PerfilAutonomo(valor = 700.0, frequencia = Frequencia.SEMANAL, diaSemanaPagamento = 5))
+        val pags = Pagamentos.doMes(p, YearMonth.of(2026, 12))
+        assertEquals(1400.0, pags[0].valor, e)
+        assertEquals(1400.0, pags[1].valor, e)
+    }
+
+    @Test fun parcelas() {
+        val c = Conta(nome = "Celular", valor = 100.0, tipo = TipoConta.PARCELADA, inicio = YearMonth.of(2026, 7), parcelas = 11)
+        assertEquals(6, c.parcelaEm(YearMonth.of(2026, 12)))
+        assertEquals(11, c.parcelaEm(YearMonth.of(2027, 5)))
+        assertNull(c.parcelaEm(YearMonth.of(2027, 6)))
+        assertNull(c.parcelaEm(YearMonth.of(2026, 6)))
+    }
+
+    @Test fun blocosDoMes() {
+        val ym = YearMonth.of(2026, 12)
+        val d = AppData(
+            perfil = Perfil(clt = PerfilClt(bruto = 3000.0, diaPagamento = 1, adiantamento = true, diaAdiantamento = 15)),
+            contas = listOf(
+                Conta(nome = "Aluguel", valor = 900.0, bloco = 0, inicio = YearMonth.of(2026, 1)),
+                Conta(nome = "NuBank", valor = 400.0, bloco = 1, tipo = TipoConta.PARCELADA, inicio = ym, parcelas = 3),
+            ),
+            lancamentos = listOf(
+                Lancamento(data = LocalDate.of(2026, 12, 3), categoria = "Mercado", valor = 200.0),
+                Lancamento(data = LocalDate.of(2026, 12, 20), categoria = "Mercado", valor = 50.0),
+                Lancamento(data = LocalDate.of(2026, 12, 21), valor = 300.0, kind = Kind.INCOME),
+            ),
+            configurado = true,
+        )
+        val b = Plano.blocos(d, ym)
+        assertEquals(2, b.size)
+        assertEquals(1100.0, b[0].total, e) // aluguel + mercado do dia 3
+        assertEquals(450.0, b[1].total, e) // NuBank + mercado do dia 20
+        assertEquals(1200.0 + 300.0, b[1].entrada, e) // adiantamento 40% + receita do dia 21
+    }
+}

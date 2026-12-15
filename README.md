@@ -1,33 +1,34 @@
 # Minhas Finanças
 
-App Android de controle financeiro pessoal. Não usa planilha nem internet: todos os dados ficam salvos no próprio celular.
+App Android nativo (Kotlin + Jetpack Compose), feito a partir do visual do **FBT Finanças**, mas **sem planilha**: a renda, as contas e os lançamentos ficam salvos no próprio celular.
 
 ## Baixar e instalar
 
-1. Abra a página **[Releases](../../releases/latest)** pelo celular.
-2. Baixe o arquivo `MinhasFinancas.apk`.
-3. Toque no arquivo baixado e permita "instalar apps desconhecidos" quando o Android pedir.
+1. Abra **[Releases](../../releases/latest)** pelo celular e baixe o `MinhasFinancas-N.apk`.
+2. Toque no arquivo e permita "instalar apps desconhecidos" quando o Android pedir.
 
-Para atualizar, instale a versão nova por cima da antiga. Seus dados continuam salvos.
+Para atualizar, instale a versão nova por cima: os dados continuam salvos.
 
 ## Abas
 
 | Aba | O que tem |
 |---|---|
-| **Resumo** | Saldo do mês, entradas e saídas, gastos por categoria, últimos 6 meses e últimos lançamentos |
-| **Lançamentos** | Receitas e despesas por dia, filtros, busca e lançamentos repetidos (parcelas) |
-| **Orçamento** | Limite por categoria, barras de quanto já foi gasto e sugestão de limites pela regra 50/30/20 |
-| **Config** | Perfil de renda (CLT ou autônomo), categorias, backup e restauração |
+| **Resumo** | Planejamento de cada pagamento do mês (ex.: Salário dia 01 e Salário dia 15): entrada, contas, sobra ou falta, para onde vai o dinheiro, próximos meses, parcelamentos e contas sem data final. Marque cada conta como paga. |
+| **Lançamentos** | Gastos e receitas do dia a dia, com busca e filtros. Cada um entra no pagamento da quinzena certa. |
+| **Info** | O que era a aba "info" da planilha e as abas dos cartões. **Minha renda:** CLT (salário bruto, adicionais, descontos, adiantamento) ou autônomo (por dia, semana, quinzena ou mês), com holerite estimado. **Contas e cartões:** contas fixas, parceladas ("parcela 6 de 11") e únicas, agrupadas por cartão. |
+| **Ajustes** | Backup em arquivo (salvar e restaurar) e apagar dados. |
 
-### Perfil de renda
+### Cálculos
 
-- **CLT:** salário bruto e adicionais (horas extras 50% e 100%, adicional noturno, insalubridade, periculosidade, comissões e outros), dependentes, pensão, vale-transporte e outros descontos. O app calcula o INSS e o IRRF com as tabelas de 2026 (incluindo a isenção de IR até R$ 5.000) e mostra o holerite estimado.
-- **Autônomo:** quanto você recebe por dia, semana, quinzena ou mês. O app estima a renda do mês e do ano e desconta, se você informar, a contribuição ao INSS/MEI e os custos do trabalho.
+- **CLT:** INSS progressivo e IRRF de 2026, com a redução da Lei 15.270/2025 (isenção até R$ 5.000 e redução até R$ 7.350), usando a menor base entre deduções legais e desconto simplificado.
+- **Autônomo:** os pagamentos de cada quinzena contam os dias úteis (ou os dias de pagamento semanal) do calendário real do mês. Contribuição MEI/INSS e custos do trabalho entram como contas automáticas.
+
+Os testes em `app/src/test` conferem esses cálculos a cada compilação.
 
 ## Como o APK é gerado
 
-A cada `push` na branch `main`, o GitHub Actions (`.github/workflows/gerar-apk.yml`) compila o APK e publica uma nova versão em Releases. Também dá para rodar manualmente pela aba **Actions** → **Gerar APK** → **Run workflow**.
+Cada envio para a branch `main` roda o GitHub Actions (`.github/workflows/build.yml`): testa, compila e publica o APK em Releases.
 
-Para mudar o app, edite `app/src/main/assets/index.html`: toda a interface e os cálculos estão nesse arquivo.
+## Assinatura
 
-> A chave de assinatura em `keystore/` serve só para este app pessoal, e a senha está em `app/build.gradle`. Se um dia for publicar na Play Store, gere uma chave nova e guarde-a nos *Secrets* do repositório.
+O APK é assinado com `keystore/minhas-financas.jks`, que está no repositório. Assim, cada versão instala por cima da anterior. Para usar uma chave própria, cadastre nos *Secrets* do repositório: `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` e `KEY_PASSWORD`.

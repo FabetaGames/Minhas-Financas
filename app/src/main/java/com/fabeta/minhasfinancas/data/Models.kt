@@ -1,0 +1,244 @@
+package com.fabeta.minhasfinancas.data
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.LocalDate
+import java.time.YearMonth
+import java.util.UUID
+
+fun novoId(): String = UUID.randomUUID().toString().substring(0, 12)
+
+enum class Kind { INCOME, EXPENSE }
+
+enum class TipoTrabalho(val label: String) { CLT("CLT (carteira)"), AUTONOMO("Autônomo") }
+
+enum class Frequencia(val label: String, val unidade: String) {
+    DIARIO("Diário", "dia"),
+    SEMANAL("Semanal", "semana"),
+    QUINZENAL("Quinzenal", "quinzena"),
+    MENSAL("Mensal", "mês"),
+}
+
+enum class ContribuicaoInss(val label: String) {
+    NENHUMA("Não contribuo"),
+    MEI("MEI (DAS • 5% do mínimo)"),
+    SIMPLIFICADO("Plano simplificado (11% do mínimo)"),
+    INDIVIDUAL("Contribuinte individual (20%)"),
+}
+
+data class ItemValor(val nome: String = "", val valor: Double = 0.0)
+
+data class PerfilClt(
+    val bruto: Double = 0.0,
+    val jornada: Double = 220.0,
+    val he50: Double = 0.0,
+    val he100: Double = 0.0,
+    val horasNoturnas: Double = 0.0,
+    val pctNoturno: Double = 20.0,
+    val insalubridade: Int = 0, // 0, 10, 20 ou 40 (% do salário mínimo)
+    val periculosidade: Boolean = false,
+    val comissao: Double = 0.0,
+    val outrosAdicionais: List<ItemValor> = emptyList(),
+    val dependentes: Int = 0,
+    val pensao: Double = 0.0,
+    val valeTransporte: Boolean = false,
+    val outrosDescontos: List<ItemValor> = emptyList(),
+    val diaPagamento: Int = 5,
+    val adiantamento: Boolean = false,
+    val diaAdiantamento: Int = 20,
+    val pctAdiantamento: Double = 40.0,
+)
+
+data class PerfilAutonomo(
+    val valor: Double = 0.0,
+    val frequencia: Frequencia = Frequencia.DIARIO,
+    val diasPorSemana: Int = 5,
+    val diaSemanaPagamento: Int = 5, // 1 = segunda ... 7 = domingo (semanal)
+    val diaPagamento: Int = 5, // mensal
+    val dia1Quinzena: Int = 15, // quinzenal
+    val dia2Quinzena: Int = 30,
+    val inss: ContribuicaoInss = ContribuicaoInss.NENHUMA,
+    val custosMensais: Double = 0.0,
+)
+
+data class Perfil(
+    val tipo: TipoTrabalho = TipoTrabalho.CLT,
+    val clt: PerfilClt = PerfilClt(),
+    val autonomo: PerfilAutonomo = PerfilAutonomo(),
+)
+
+enum class TipoConta(val label: String) {
+    FIXA("Todo mês"),
+    PARCELADA("Parcelada"),
+    UNICA("Só uma vez"),
+}
+
+/** Conta que entra no planejamento de cada pagamento (o que antes vinha da planilha). */
+data class Conta(
+    val id: String = novoId(),
+    val nome: String = "",
+    val valor: Double = 0.0,
+    val tipo: TipoConta = TipoConta.FIXA,
+    val inicio: YearMonth = YearMonth.now(), // mês da 1ª parcela / do pagamento único / de quando começou
+    val parcelas: Int = 1,
+    val bloco: Int = 0, // qual pagamento do mês paga esta conta (0 = primeiro)
+    val origem: String = "", // cartão ou forma de pagamento, ex.: "Nubank"
+    val categoria: String = "",
+    val pagos: Set<String> = emptySet(), // meses marcados como pagos ("2026-12")
+) {
+    /** Número da parcela no mês (1 = primeira), ou null se não há parcela nesse mês. */
+    fun parcelaEm(ym: YearMonth): Int? {
+        val k = (ym.year - inicio.year) * 12 + (ym.monthValue - inicio.monthValue) + 1
+        return when (tipo) {
+            TipoConta.FIXA -> if (k >= 1) k else null
+            TipoConta.UNICA -> if (k == 1) 1 else null
+            TipoConta.PARCELADA -> if (k in 1..parcelas) k else null
+        }
+    }
+
+    fun valorEm(ym: YearMonth): Double? = parcelaEm(ym)?.let { valor }
+    fun ultimoMes(): YearMonth? = when (tipo) {
+        TipoConta.FIXA -> null
+        TipoConta.UNICA -> inicio
+        TipoConta.PARCELADA -> inicio.plusMonths((parcelas - 1).toLong())
+    }
+
+    fun pagoEm(ym: YearMonth) = ym.toString() in pagos
+}
+
+/** Lançamento avulso do dia a dia (gasto ou receita). */
+data class Lancamento(
+    val id: String = novoId(),
+    val data: LocalDate = LocalDate.now(),
+    val descricao: String = "",
+    val categoria: String = "",
+    val conta: String = "",
+    val valor: Double = 0.0,
+    val kind: Kind = Kind.EXPENSE,
+) {
+    val titulo: String get() = descricao.ifBlank { categoria.ifBlank { if (kind == Kind.INCOME) "Receita" else "Despesa" } }
+}
+
+data class AppData(
+    val perfil: Perfil = Perfil(),
+    val contas: List<Conta> = emptyList(),
+    val lancamentos: List<Lancamento> = emptyList(),
+    val configurado: Boolean = false,
+)
+
+// ------------------------------------------------------------------ JSON
+
+private fun JSONObject.d(k: String, def: Double = 0.0) = optDouble(k, def).let { if (it.isNaN()) def else it }
+private inline fun <reified E : Enum<E>> JSONObject.e(k: String, def: E): E =
+    runCatching { enumValueOf<E>(optString(k)) }.getOrDefault(def)
+
+private fun itens(l: List<ItemValor>) = JSONArray().apply { l.forEach { put(JSONObject().put("nome", it.nome).put("valor", it.valor)) } }
+private fun itens(a: JSONArray?): List<ItemValor> =
+    if (a == null) emptyList() else (0 until a.length()).map { a.getJSONObject(it).let { o -> ItemValor(o.optString("nome"), o.d("valor")) } }
+
+object Json {
+    fun toJson(d: AppData): String {
+        val c = d.perfil.clt
+        val a = d.perfil.autonomo
+        return JSONObject().apply {
+            put("app", "minhas-financas")
+            put("versao", 1)
+            put("configurado", d.configurado)
+            put("perfil", JSONObject().apply {
+                put("tipo", d.perfil.tipo.name)
+                put("clt", JSONObject().apply {
+                    put("bruto", c.bruto); put("jornada", c.jornada); put("he50", c.he50); put("he100", c.he100)
+                    put("horasNoturnas", c.horasNoturnas); put("pctNoturno", c.pctNoturno)
+                    put("insalubridade", c.insalubridade); put("periculosidade", c.periculosidade)
+                    put("comissao", c.comissao); put("outrosAdicionais", itens(c.outrosAdicionais))
+                    put("dependentes", c.dependentes); put("pensao", c.pensao); put("valeTransporte", c.valeTransporte)
+                    put("outrosDescontos", itens(c.outrosDescontos)); put("diaPagamento", c.diaPagamento)
+                    put("adiantamento", c.adiantamento); put("diaAdiantamento", c.diaAdiantamento)
+                    put("pctAdiantamento", c.pctAdiantamento)
+                })
+                put("autonomo", JSONObject().apply {
+                    put("valor", a.valor); put("frequencia", a.frequencia.name); put("diasPorSemana", a.diasPorSemana)
+                    put("diaSemanaPagamento", a.diaSemanaPagamento); put("diaPagamento", a.diaPagamento)
+                    put("dia1Quinzena", a.dia1Quinzena); put("dia2Quinzena", a.dia2Quinzena)
+                    put("inss", a.inss.name); put("custosMensais", a.custosMensais)
+                })
+            })
+            put("contas", JSONArray().apply {
+                d.contas.forEach { k ->
+                    put(JSONObject().apply {
+                        put("id", k.id); put("nome", k.nome); put("valor", k.valor); put("tipo", k.tipo.name)
+                        put("inicio", k.inicio.toString()); put("parcelas", k.parcelas); put("bloco", k.bloco)
+                        put("origem", k.origem); put("categoria", k.categoria); put("pagos", JSONArray(k.pagos.toList()))
+                    })
+                }
+            })
+            put("lancamentos", JSONArray().apply {
+                d.lancamentos.forEach { l ->
+                    put(JSONObject().apply {
+                        put("id", l.id); put("data", l.data.toString()); put("descricao", l.descricao)
+                        put("categoria", l.categoria); put("conta", l.conta); put("valor", l.valor); put("kind", l.kind.name)
+                    })
+                }
+            })
+        }.toString()
+    }
+
+    fun fromJson(s: String): AppData {
+        val o = JSONObject(s)
+        val p = o.optJSONObject("perfil") ?: JSONObject()
+        val c = p.optJSONObject("clt") ?: JSONObject()
+        val a = p.optJSONObject("autonomo") ?: JSONObject()
+        val dc = PerfilClt()
+        val da = PerfilAutonomo()
+        val perfil = Perfil(
+            tipo = p.e("tipo", TipoTrabalho.CLT),
+            clt = PerfilClt(
+                bruto = c.d("bruto"), jornada = c.d("jornada", dc.jornada), he50 = c.d("he50"), he100 = c.d("he100"),
+                horasNoturnas = c.d("horasNoturnas"), pctNoturno = c.d("pctNoturno", dc.pctNoturno),
+                insalubridade = c.optInt("insalubridade", 0), periculosidade = c.optBoolean("periculosidade"),
+                comissao = c.d("comissao"), outrosAdicionais = itens(c.optJSONArray("outrosAdicionais")),
+                dependentes = c.optInt("dependentes", 0), pensao = c.d("pensao"),
+                valeTransporte = c.optBoolean("valeTransporte"), outrosDescontos = itens(c.optJSONArray("outrosDescontos")),
+                diaPagamento = c.optInt("diaPagamento", dc.diaPagamento), adiantamento = c.optBoolean("adiantamento"),
+                diaAdiantamento = c.optInt("diaAdiantamento", dc.diaAdiantamento),
+                pctAdiantamento = c.d("pctAdiantamento", dc.pctAdiantamento),
+            ),
+            autonomo = PerfilAutonomo(
+                valor = a.d("valor"), frequencia = a.e("frequencia", da.frequencia),
+                diasPorSemana = a.optInt("diasPorSemana", da.diasPorSemana),
+                diaSemanaPagamento = a.optInt("diaSemanaPagamento", da.diaSemanaPagamento),
+                diaPagamento = a.optInt("diaPagamento", da.diaPagamento),
+                dia1Quinzena = a.optInt("dia1Quinzena", da.dia1Quinzena), dia2Quinzena = a.optInt("dia2Quinzena", da.dia2Quinzena),
+                inss = a.e("inss", da.inss), custosMensais = a.d("custosMensais"),
+            ),
+        )
+        val contas = o.optJSONArray("contas")?.let { arr ->
+            (0 until arr.length()).mapNotNull { i ->
+                runCatching {
+                    val k = arr.getJSONObject(i)
+                    val pg = k.optJSONArray("pagos")
+                    Conta(
+                        id = k.optString("id").ifBlank { novoId() }, nome = k.optString("nome"), valor = k.d("valor"),
+                        tipo = k.e("tipo", TipoConta.FIXA), inicio = YearMonth.parse(k.optString("inicio")),
+                        parcelas = k.optInt("parcelas", 1).coerceAtLeast(1), bloco = k.optInt("bloco", 0),
+                        origem = k.optString("origem"), categoria = k.optString("categoria"),
+                        pagos = if (pg == null) emptySet() else (0 until pg.length()).map { pg.getString(it) }.toSet(),
+                    )
+                }.getOrNull()
+            }
+        } ?: emptyList()
+        val lanc = o.optJSONArray("lancamentos")?.let { arr ->
+            (0 until arr.length()).mapNotNull { i ->
+                runCatching {
+                    val l = arr.getJSONObject(i)
+                    Lancamento(
+                        id = l.optString("id").ifBlank { novoId() }, data = LocalDate.parse(l.optString("data")),
+                        descricao = l.optString("descricao"), categoria = l.optString("categoria"),
+                        conta = l.optString("conta"), valor = l.d("valor"), kind = l.e("kind", Kind.EXPENSE),
+                    )
+                }.getOrNull()
+            }
+        } ?: emptyList()
+        return AppData(perfil, contas, lanc, o.optBoolean("configurado", contas.isNotEmpty() || lanc.isNotEmpty()))
+    }
+}
