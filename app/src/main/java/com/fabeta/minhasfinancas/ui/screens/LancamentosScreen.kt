@@ -274,8 +274,8 @@ fun LancamentoDialog(
     // Só para novos lançamentos:
     var repeticao by remember { mutableIntStateOf(0) } // 0 não repete, 1 parcelado, 2 por X meses, 3 todo mês sem fim
     val parcelar = repeticao == 1
-    var nParcelas by remember { mutableIntStateOf(2) }
-    var nMeses by remember { mutableIntStateOf(12) }
+    var nParcelas by remember { mutableStateOf<Int?>(null) } // vazio até a pessoa digitar
+    var nMeses by remember { mutableStateOf<Int?>(null) }
     var confirmSerie by remember { mutableIntStateOf(0) } // 1 pular, 2 encerrar
     var valorTotal by remember { mutableStateOf(true) }
     var temVencimento by remember { mutableStateOf(false) }
@@ -325,9 +325,9 @@ fun LancamentoDialog(
         val venc = if (vencCartao != null) vencCartao.dayOfMonth else if (temVencimento) diaVenc else null
         if (!novo) listOf(base)
         else if (repeticao == 2 || repeticao == 3) {
-            listOf(gerarRecorrente(base.copy(vencimento = null), if (repeticao == 2) nMeses.coerceAtLeast(1) else null, venc))
+            listOf(gerarRecorrente(base.copy(vencimento = null), if (repeticao == 2) (nMeses ?: 1).coerceAtLeast(1) else null, venc))
         } else {
-            val n = if (despesa && parcelar) nParcelas.coerceIn(2, 120) else 1
+            val n = if (despesa && parcelar) (nParcelas ?: 1).coerceIn(1, 120) else 1
             gerarParcelas(
                 base.copy(vencimento = null), n,
                 total = if (n > 1 && valorTotal) base.valor else null,
@@ -336,7 +336,30 @@ fun LancamentoDialog(
             )
         }
     }
-    val previa = if (novo && l.valor > 0) gerar() else emptyList()
+    // Não salva parcelado sem parcelas (2+) nem "por X meses" sem os meses.
+    val repeticaoOk = !novo || when (repeticao) {
+        1 -> !despesa || (nParcelas ?: 0) >= 2
+        2 -> (nMeses ?: 0) >= 1
+        else -> true
+    }
+    val previa = if (novo && l.valor > 0 && repeticaoOk) gerar() else emptyList()
+
+    val pagoCom: @Composable () -> Unit = {
+                OutlinedTextField(
+                    l.conta, { l = l.copy(conta = it) }, label = { Text(if (despesa) "Pago com (opcional)" else "Recebido em (opcional)") },
+                    singleLine = true, placeholder = { Text("Pix, dinheiro, NuBank…") },
+                    modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
+                )
+                val opcoesPagamento = (if (despesa) cartoes.map { it.nome } else emptyList()) +
+                    sugestoesConta.filter { s -> cartoes.none { it.eh(s) } }.take(6)
+                if (opcoesPagamento.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        opcoesPagamento.forEach { c ->
+                            FilterChip(selected = l.conta == c, onClick = { l = l.copy(conta = if (l.conta == c) "" else c) }, label = { Text(c) })
+                        }
+                    }
+                }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -435,15 +458,24 @@ fun LancamentoDialog(
                         when (it) { 0 -> "Não repete"; 1 -> "Parcelado"; 2 -> "Por X meses"; else -> "Todo mês (sem fim)" }
                     }) { repeticao = it }
                     if (parcelar) {
-                        NumberField("Número de parcelas", nParcelas.toDouble(), { nParcelas = it.toInt().coerceIn(1, 120) }, suffix = "x")
+                        NumberField(
+                            "Número de parcelas", (nParcelas ?: 0).toDouble(),
+                            { nParcelas = it.toInt().takeIf { n -> n > 0 }?.coerceAtMost(120) }, suffix = "x",
+                        )
+                        if ((nParcelas ?: 0) < 2) SmallNote("Informe 2 parcelas ou mais.")
                         ChoiceChips(listOf(true, false), valorTotal, { if (it) "Informei o total" else "Informei a parcela" }) { valorTotal = it }
                     }
                     if (repeticao == 2) {
-                        NumberField("Por quantos meses", nMeses.toDouble(), { nMeses = it.toInt().coerceIn(1, 600) }, suffix = "meses")
+                        NumberField(
+                            "Por quantos meses", (nMeses ?: 0).toDouble(),
+                            { nMeses = it.toInt().takeIf { n -> n > 0 }?.coerceAtMost(600) }, suffix = "meses",
+                        )
+                        if (nMeses == null) SmallNote("Informe por quantos meses.")
                     }
                     if (repeticao == 3) {
                         SmallNote(if (despesa) "Para descontos e gastos que se repetem até você encerrar." else "Para rendas que entram todo mês até você encerrar.")
                     }
+                    pagoCom()
                     if (vencCartao != null) {
                         SmallNote("No ${cartao!!.nome}: entra na fatura que vence em ${dataCurta(vencCartao)}.")
                     } else SwitchRow(
@@ -500,6 +532,7 @@ fun LancamentoDialog(
                     if (l.parcelado) SmallNote("As alterações valem só para esta parcela.")
                 }
 
+                if (!novo) pagoCom()
                 OutlinedTextField(
                     l.categoria, { l = l.copy(categoria = it) }, label = { Text("Categoria") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
@@ -508,20 +541,6 @@ fun LancamentoDialog(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     (if (l.kind == Kind.INCOME) CATEGORIAS_RECEITA else CATEGORIAS_PADRAO).forEach { c ->
                         FilterChip(selected = l.categoria == c, onClick = { l = l.copy(categoria = c) }, label = { Text(c) })
-                    }
-                }
-                OutlinedTextField(
-                    l.conta, { l = l.copy(conta = it) }, label = { Text(if (despesa) "Pago com (opcional)" else "Recebido em (opcional)") },
-                    singleLine = true, placeholder = { Text("Pix, dinheiro, NuBank…") },
-                    modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
-                )
-                val opcoesPagamento = (if (despesa) cartoes.map { it.nome } else emptyList()) +
-                    sugestoesConta.filter { s -> cartoes.none { it.eh(s) } }.take(6)
-                if (opcoesPagamento.isNotEmpty()) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        opcoesPagamento.forEach { c ->
-                            FilterChip(selected = l.conta == c, onClick = { l = l.copy(conta = if (l.conta == c) "" else c) }, label = { Text(c) })
-                        }
                     }
                 }
                 }
@@ -549,7 +568,7 @@ fun LancamentoDialog(
         confirmButton = {
             TextButton(
                 onClick = { onSave(if (he) listOf(heLanc()) else gerar()) },
-                enabled = if (he) heMinutos > 0 && heValor > 0 else l.valor > 0,
+                enabled = if (he) heMinutos > 0 && heValor > 0 else l.valor > 0 && repeticaoOk,
             ) { Text("Salvar") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
