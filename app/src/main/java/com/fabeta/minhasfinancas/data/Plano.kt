@@ -41,7 +41,7 @@ object Plano {
                 TipoConta.UNICA -> "Só neste mês"
                 TipoConta.FIXA -> ""
             }.let { if (c.origem.isNotBlank()) listOf(it, c.origem).filter { s -> s.isNotBlank() }.joinToString(" • ") else it }
-            itens[c.bloco.coerceIn(0, n - 1)] += ItemBloco(c.nome, c.valor, c, det, c.pagoEm(ym))
+            itens[c.bloco.coerceIn(0, n - 1)] += ItemBloco(c.nome, c.valor, conta = c, detalhe = det, pago = c.pagoEm(ym))
         }
 
         // Autônomo: contribuição e custos saem do primeiro pagamento.
