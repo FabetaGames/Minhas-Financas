@@ -119,12 +119,18 @@ fun ResumoScreen(
             .sortedWith(compareBy({ it.parcelas - (it.parcelaEm(ym) ?: 0) }, { it.nome.lowercase() }))
     }
     val parcLanc = remember(d, ym, idx) {
-        d.lancamentos.filter {
-            it.parcelado && it.kind == Kind.EXPENSE && YearMonth.from(it.quando) == ym &&
+        d.lancamentosDoMes(ym).filter {
+            it.parcelado && it.kind == Kind.EXPENSE &&
                 (idx == null || Plano.blocoAtual(blocos, it.quando.dayOfMonth) == idx)
         }.sortedWith(compareBy({ it.parcelas - it.parcela }, { it.titulo.lowercase() }))
     }
     val recorrentes = remember(ativas) { ativas.filter { it.tipo == TipoConta.FIXA }.sortedByDescending { it.valor } }
+    val mensais = remember(d, ym, idx) {
+        d.lancamentosDoMes(ym).filter {
+            it.recorrente && it.kind == Kind.EXPENSE &&
+                (idx == null || Plano.blocoAtual(blocos, it.quando.dayOfMonth) == idx)
+        }.sortedByDescending { it.valor }
+    }
 
     val chips = rememberLazyListState()
     LaunchedEffect(Unit) { chips.scrollToItem((p - PERIODO_MIN - 1).coerceAtLeast(0)) }
@@ -237,6 +243,30 @@ fun ResumoScreen(
                     parcLanc.forEachIndexed { i, l ->
                         if (i > 0 || parcelados.isNotEmpty()) HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
                         ParcelaLancRow(l, onIcon, onEditLancamento)
+                    }
+                }
+            }
+        }
+
+        if (mensais.isNotEmpty()) {
+            item {
+                SectionCard("Despesas mensais lançadas • " + brl(mensais.sumOf { it.valor }) + "/mês") {
+                    mensais.forEachIndexed { i, l ->
+                        if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(
+                            Modifier.fillMaxWidth().clickable { onEditLancamento(l) }.padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CategoryBadge(l.titulo, categoryColor(l.titulo)) { onIcon(l.titulo) }
+                            Column(Modifier.weight(1f)) {
+                                Text(l.titulo, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    l.fim?.let { "Mês ${l.repeticaoEm(ym)} de ${l.totalRepeticoes} • até ${monthShort(it)}/${it.year % 100}" } ?: "Sem data final",
+                                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Text(brl(l.valor) + "/mês", fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }

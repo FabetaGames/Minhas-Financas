@@ -121,10 +121,26 @@ data class Lancamento(
     val parcela: Int = 1,
     val parcelas: Int = 1,
     val grupo: String = "", // mesmo valor em todas as parcelas de uma compra
+    val recorrente: Boolean = false, // repete todo mês a partir de `quando`
+    val fim: YearMonth? = null, // último mês da repetição (null = sem data final)
+    val pulados: Set<String> = emptySet(), // meses em que não acontece ("2027-03")
 ) {
     /** Data que vale para o planejamento: o vencimento, ou a data do lançamento. */
     val quando: LocalDate get() = vencimento ?: data
     val parcelado: Boolean get() = parcelas > 1
+    val inicioMes: YearMonth get() = YearMonth.from(quando)
+
+    /** Número da repetição no mês (1 = primeiro mês). */
+    fun repeticaoEm(ym: YearMonth): Int = (ym.year - inicioMes.year) * 12 + ym.monthValue - inicioMes.monthValue + 1
+    val totalRepeticoes: Int? get() = fim?.let { repeticaoEm(it) }
+
+    /** Como o lançamento aparece num mês (para os que repetem, uma cópia com a data daquele mês), ou null. */
+    fun em(ym: YearMonth): Lancamento? {
+        if (!recorrente) return if (inicioMes == ym) this else null
+        if (ym < inicioMes || (fim != null && ym > fim) || ym.toString() in pulados) return null
+        val dia = ym.atDay(quando.dayOfMonth.coerceAtMost(ym.lengthOfMonth()))
+        return copy(vencimento = if (vencimento != null) dia else null, data = if (vencimento != null) data else dia)
+    }
     val titulo: String get() = descricao.ifBlank { categoria.ifBlank { if (kind == Kind.INCOME) "Receita" else "Despesa" } }
 }
 
@@ -133,7 +149,10 @@ data class AppData(
     val contas: List<Conta> = emptyList(),
     val lancamentos: List<Lancamento> = emptyList(),
     val configurado: Boolean = false,
-)
+) {
+    /** Lançamentos do mês, incluindo os que se repetem. */
+    fun lancamentosDoMes(ym: YearMonth): List<Lancamento> = lancamentos.mapNotNull { it.em(ym) }
+}
 
 // ------------------------------------------------------------------ JSON
 
@@ -189,6 +208,8 @@ object Json {
                         put("categoria", l.categoria); put("conta", l.conta); put("valor", l.valor); put("kind", l.kind.name)
                         l.vencimento?.let { put("vencimento", it.toString()) }
                         put("parcela", l.parcela); put("parcelas", l.parcelas); put("grupo", l.grupo)
+                        put("recorrente", l.recorrente); l.fim?.let { put("fim", it.toString()) }
+                        put("pulados", JSONArray(l.pulados.toList()))
                     })
                 }
             })
@@ -251,6 +272,9 @@ object Json {
                         vencimento = l.optString("vencimento").takeIf { it.isNotBlank() }?.let { LocalDate.parse(it) },
                         parcela = l.optInt("parcela", 1), parcelas = l.optInt("parcelas", 1).coerceAtLeast(1),
                         grupo = l.optString("grupo"),
+                        recorrente = l.optBoolean("recorrente"),
+                        fim = l.optString("fim").takeIf { it.isNotBlank() }?.let { YearMonth.parse(it) },
+                        pulados = l.optJSONArray("pulados")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet(),
                     )
                 }.getOrNull()
             }
@@ -285,4 +309,15 @@ fun gerarParcelas(base: Lancamento, n: Int, total: Double?, diaVencimento: Int?)
             vencimento = venc, parcela = k + 1, parcelas = qtd, grupo = grupo,
         )
     }
+}
+
+/** Cria um lançamento que se repete todo mês (por `meses` meses, ou sem fim se null). */
+fun gerarRecorrente(base: Lancamento, meses: Int?, diaVencimento: Int?): Lancamento {
+    val primeiro = gerarParcelas(base.copy(recorrente = false, fim = null), 1, null, diaVencimento).first()
+    val inicio = YearMonth.from(primeiro.quando)
+    return primeiro.copy(
+        recorrente = true,
+        fim = meses?.let { inicio.plusMonths((it.coerceAtLeast(1) - 1).toLong()) },
+        parcela = 1, parcelas = 1, grupo = "",
+    )
 }

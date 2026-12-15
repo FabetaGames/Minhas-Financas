@@ -53,20 +53,21 @@ object Plano {
 
         // Lançamentos: entram no pagamento que cobre o vencimento (ou a data).
         // Parcelados e com vencimento aparecem um a um; os outros, somados por categoria.
-        val doMes = d.lancamentos.filter { YearMonth.from(it.quando) == ym }
+        val doMes = d.lancamentosDoMes(ym)
         doMes.groupBy { Pagamentos.indicePorDia(pags, it.quando.dayOfMonth) }.forEach { (i, lista) ->
             lista.filter { it.kind == Kind.INCOME }.forEach { extras[i] += it.valor }
-            lista.filter { it.kind == Kind.EXPENSE && (it.parcelado || it.vencimento != null) }
+            lista.filter { it.kind == Kind.EXPENSE && (it.parcelado || it.vencimento != null || it.recorrente) }
                 .sortedBy { it.quando }
                 .forEach { l ->
                     val det = listOfNotNull(
                         if (l.parcelado) "Parcela ${l.parcela} de ${l.parcelas}" else null,
+                        if (l.recorrente) l.totalRepeticoes?.let { "Mês ${l.repeticaoEm(ym)} de $it" } ?: "Todo mês" else null,
                         "vence dia %02d".format(l.quando.dayOfMonth),
                         l.conta.ifBlank { null },
                     ).joinToString(" • ")
                     itens[i] += ItemBloco(l.titulo, l.valor, detalhe = det, lancamento = l)
                 }
-            lista.filter { it.kind == Kind.EXPENSE && !it.parcelado && it.vencimento == null }
+            lista.filter { it.kind == Kind.EXPENSE && !it.parcelado && it.vencimento == null && !it.recorrente }
                 .groupBy { it.categoria.ifBlank { "Sem categoria" } }
                 .toList().sortedByDescending { (_, l) -> l.sumOf { it.valor } }
                 .forEach { (cat, l) ->

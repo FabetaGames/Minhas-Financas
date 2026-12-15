@@ -75,6 +75,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         d.copy(lancamentos = d.lancamentos.filterNot { it.id in ids } + lista)
     }
 
+    /** Lançamento que repete: não acontece só neste mês. */
+    fun pularMes(id: String, ym: YearMonth) = edit { d ->
+        d.copy(lancamentos = d.lancamentos.map { if (it.id == id) it.copy(pulados = it.pulados + ym.toString()) else it })
+    }
+
+    /** Lançamento que repete: para de acontecer a partir deste mês (some de tudo se ainda nem começou). */
+    fun encerrarEm(id: String, ym: YearMonth) = edit { d ->
+        d.copy(lancamentos = d.lancamentos.mapNotNull {
+            if (it.id != id) it else if (ym <= it.inicioMes) null else it.copy(fim = ym.minusMonths(1))
+        })
+    }
+
     fun excluirGrupo(grupo: String) = edit { d -> d.copy(lancamentos = d.lancamentos.filterNot { it.grupo == grupo }) }
 
     fun selectPeriod(p: Int) = _state.update { it.copy(period = p) }

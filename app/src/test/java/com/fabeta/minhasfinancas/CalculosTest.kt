@@ -14,6 +14,7 @@ import com.fabeta.minhasfinancas.data.Salario
 import com.fabeta.minhasfinancas.data.TipoConta
 import com.fabeta.minhasfinancas.data.TipoTrabalho
 import com.fabeta.minhasfinancas.data.gerarParcelas
+import com.fabeta.minhasfinancas.data.gerarRecorrente
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -142,4 +143,39 @@ class CalculosTest {
         assertEquals(300.0, b[1].total, e) // vence dia 18: pago com o adiantamento do dia 15
         assertEquals("Parcela 1 de 2 • vence dia 18", b[1].itens[0].detalhe)
     }
+
+    @Test fun despesaMensalSemFim() {
+        val desc = gerarRecorrente(Lancamento(data = LocalDate.of(2026, 12, 14), descricao = "Consignado", valor = 250.0), null, 31)
+        assertEquals(YearMonth.of(2026, 12), desc.inicioMes)
+        assertNull(desc.fim)
+        assertNull(desc.em(YearMonth.of(2026, 11)))
+        assertEquals(LocalDate.of(2027, 2, 28), desc.em(YearMonth.of(2027, 2))!!.quando)
+        assertEquals(250.0, desc.em(YearMonth.of(2030, 7))!!.valor, e) // continua para sempre
+        val pulado = desc.copy(pulados = setOf("2027-03"))
+        assertNull(pulado.em(YearMonth.of(2027, 3)))
+        assertEquals(250.0, pulado.em(YearMonth.of(2027, 4))!!.valor, e)
+    }
+
+    @Test fun receitaPorXMeses() {
+        // Receita de R$ 800 todo dia 10, por 3 meses, cadastrada em 20/12: começa em janeiro.
+        val r = gerarRecorrente(Lancamento(data = LocalDate.of(2026, 12, 20), valor = 800.0, kind = Kind.INCOME), 3, 10)
+        assertEquals(YearMonth.of(2027, 1), r.inicioMes)
+        assertEquals(YearMonth.of(2027, 3), r.fim)
+        assertEquals(3, r.totalRepeticoes)
+        assertEquals(LocalDate.of(2027, 3, 10), r.em(YearMonth.of(2027, 3))!!.quando)
+        assertNull(r.em(YearMonth.of(2027, 4)))
+        // Sem dia certo: repete no mesmo dia da data
+        val s = gerarRecorrente(Lancamento(data = LocalDate.of(2026, 12, 5), valor = 100.0, kind = Kind.INCOME), 2, null)
+        assertEquals(LocalDate.of(2027, 1, 5), s.em(YearMonth.of(2027, 1))!!.quando)
+        // Entra na entrada do pagamento do mês
+        val d = AppData(
+            perfil = Perfil(clt = PerfilClt(bruto = 3000.0, diaPagamento = 1, adiantamento = true, diaAdiantamento = 15)),
+            lancamentos = listOf(r, desc()), configurado = true,
+        )
+        val b = Plano.blocos(d, YearMonth.of(2027, 2))
+        assertEquals(1200.0 + 800.0 - 0.0, b[0].entrada - (Salario.clt(d.perfil.clt).liquido - 1200.0) + 1200.0, e)
+        assertEquals(50.0, b[1].total, e) // despesa mensal que vence dia 20
+    }
+
+    private fun desc() = gerarRecorrente(Lancamento(data = LocalDate.of(2026, 12, 1), descricao = "Academia", valor = 50.0), null, 20)
 }

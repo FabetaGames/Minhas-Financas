@@ -59,6 +59,8 @@ import androidx.compose.ui.unit.dp
 import com.fabeta.minhasfinancas.data.Kind
 import com.fabeta.minhasfinancas.data.Lancamento
 import com.fabeta.minhasfinancas.data.gerarParcelas
+import com.fabeta.minhasfinancas.data.gerarRecorrente
+import com.fabeta.minhasfinancas.ui.components.MonthStepper
 import com.fabeta.minhasfinancas.ui.components.ChoiceChips
 import com.fabeta.minhasfinancas.ui.components.DayField
 import com.fabeta.minhasfinancas.ui.components.NumberField
@@ -73,6 +75,7 @@ import com.fabeta.minhasfinancas.ui.components.categoryColor
 import com.fabeta.minhasfinancas.ui.dataCurta
 import com.fabeta.minhasfinancas.ui.dayLabel
 import com.fabeta.minhasfinancas.ui.monthLabel
+import com.fabeta.minhasfinancas.ui.monthShort
 import com.fabeta.minhasfinancas.ui.norm
 import com.fabeta.minhasfinancas.ui.theme.ExpenseColor
 import com.fabeta.minhasfinancas.ui.theme.IncomeColor
@@ -103,8 +106,7 @@ fun LancamentosScreen(
 
     val list = remember(all, query, kindFilter, onlyMonth, month, cat) {
         val q = norm(query)
-        all.filter { t ->
-            (!onlyMonth || YearMonth.from(t.quando) == month) &&
+        (if (onlyMonth) st.data.lancamentosDoMes(month) else all).filter { t ->
                 (kindFilter == 0 || (kindFilter == 1 && t.kind == Kind.INCOME) || (kindFilter == 2 && t.kind == Kind.EXPENSE)) &&
                 (cat == null || t.categoria == cat) &&
                 (q.isEmpty() || norm(t.descricao + " " + t.categoria + " " + t.conta).contains(q))
@@ -204,6 +206,7 @@ private fun TransactionRow(t: Lancamento, onClick: () -> Unit) {
                 listOf(t.categoria, t.conta).filter { it.isNotBlank() && it != t.titulo } +
                     listOfNotNull(
                         if (t.parcelado) "Parcela ${t.parcela}/${t.parcelas}" else null,
+                        if (t.recorrente) (t.fim?.let { "até ${monthShort(it)}/${it.year % 100}" } ?: "todo mês") else null,
                         if (t.vencimento != null && t.vencimento != t.data) "compra em ${dataCurta(t.data)}" else null,
                     )
                 ).joinToString(" • ")
@@ -229,17 +232,23 @@ fun LancamentoDialog(
     inicial: Lancamento,
     novo: Boolean,
     sugestoesConta: List<String>,
+    mes: YearMonth?, // mês da ocorrência tocada (para os que repetem)
     onSave: (List<Lancamento>) -> Unit,
     onDelete: () -> Unit,
     onDeleteGrupo: () -> Unit,
+    onPularMes: () -> Unit,
+    onEncerrar: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     var l by remember { mutableStateOf(inicial) }
     var pickDate by remember { mutableStateOf<Int?>(null) } // 0 = data, 1 = vencimento
     var confirmDelete by remember { mutableStateOf(0) } // 1 = esta, 2 = todas
     // Só para novos lançamentos:
-    var parcelar by remember { mutableStateOf(false) }
+    var repeticao by remember { mutableIntStateOf(0) } // 0 não repete, 1 parcelado, 2 por X meses, 3 todo mês sem fim
+    val parcelar = repeticao == 1
     var nParcelas by remember { mutableIntStateOf(2) }
+    var nMeses by remember { mutableIntStateOf(12) }
+    var confirmSerie by remember { mutableIntStateOf(0) } // 1 pular, 2 encerrar
     var valorTotal by remember { mutableStateOf(true) }
     var temVencimento by remember { mutableStateOf(false) }
     var diaVenc by remember { mutableIntStateOf(10) }
@@ -265,13 +274,16 @@ fun LancamentoDialog(
     val despesa = l.kind == Kind.EXPENSE
     val gerar: () -> List<Lancamento> = {
         val base = l.copy(descricao = l.descricao.trim(), categoria = l.categoria.trim(), conta = l.conta.trim())
+        val venc = if (temVencimento) diaVenc else null
         if (!novo) listOf(base)
-        else {
+        else if (repeticao == 2 || repeticao == 3) {
+            listOf(gerarRecorrente(base.copy(vencimento = null), if (repeticao == 2) nMeses.coerceAtLeast(1) else null, venc))
+        } else {
             val n = if (despesa && parcelar) nParcelas.coerceIn(2, 120) else 1
             gerarParcelas(
                 base.copy(vencimento = null), n,
                 total = if (n > 1 && valorTotal) base.valor else null,
-                diaVencimento = if (despesa && temVencimento) diaVenc else null,
+                diaVencimento = venc,
             )
         }
     }
@@ -279,7 +291,16 @@ fun LancamentoDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (novo) "Novo lançamento" else if (l.parcelado) "Parcela ${l.parcela} de ${l.parcelas}" else "Editar lançamento") },
+        title = {
+            Text(
+                when {
+                    novo -> "Novo lançamento"
+                    l.parcelado -> "Parcela ${l.parcela} de ${l.parcelas}"
+                    l.recorrente -> if (despesa) "Despesa mensal" else "Receita mensal"
+                    else -> "Editar lançamento"
+                }
+            )
+        },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -308,27 +329,65 @@ fun LancamentoDialog(
                     leadingIcon = { Icon(Icons.Filled.DateRange, null) },
                 )
 
-                if (novo && despesa) {
-                    SwitchRow("Parcelado", parcelar, { parcelar = it })
+                if (novo) {
+                    Text("Repetir", style = MaterialTheme.typography.labelMedium)
+                    val opcoes = if (despesa) listOf(0, 1, 2, 3) else listOf(0, 2, 3)
+                    if (repeticao !in opcoes) repeticao = 0
+                    ChoiceChips(opcoes, repeticao, {
+                        when (it) { 0 -> "Não repete"; 1 -> "Parcelado"; 2 -> "Por X meses"; else -> "Todo mês (sem fim)" }
+                    }) { repeticao = it }
                     if (parcelar) {
                         NumberField("Número de parcelas", nParcelas.toDouble(), { nParcelas = it.toInt().coerceIn(1, 120) }, suffix = "x")
                         ChoiceChips(listOf(true, false), valorTotal, { if (it) "Informei o total" else "Informei a parcela" }) { valorTotal = it }
                     }
-                    SwitchRow("Tem dia de vencimento", temVencimento, { temVencimento = it }, "Ex.: fatura do cartão, boleto")
-                    if (temVencimento) {
-                        DayField("Dia do vencimento", diaVenc, { diaVenc = it })
+                    if (repeticao == 2) {
+                        NumberField("Por quantos meses", nMeses.toDouble(), { nMeses = it.toInt().coerceIn(1, 600) }, suffix = "meses")
                     }
-                    if (previa.isNotEmpty() && (parcelar || temVencimento)) {
+                    if (repeticao == 3) {
+                        SmallNote(if (despesa) "Para descontos e gastos que se repetem até você encerrar." else "Para rendas que entram todo mês até você encerrar.")
+                    }
+                    SwitchRow(
+                        if (despesa) "Tem dia de vencimento" else "Tem dia certo para receber", temVencimento, { temVencimento = it },
+                        if (despesa) "Ex.: fatura do cartão, boleto" else null,
+                    )
+                    if (temVencimento) {
+                        DayField(if (despesa) "Dia do vencimento" else "Dia do recebimento", diaVenc, { diaVenc = it })
+                    }
+                    if (previa.isNotEmpty() && (repeticao != 0 || temVencimento)) {
                         val p1 = previa.first()
                         SmallNote(
-                            (if (previa.size > 1) "${previa.size}x de ${brl(p1.valor)}" +
-                                (if (previa.last().valor != p1.valor) " (última ${brl(previa.last().valor)})" else "") + " • "
-                            else "") +
-                                "1ª vence em ${dataCurta(p1.quando)}" +
-                                (if (previa.size > 1) " • última em ${dataCurta(previa.last().quando)}" else "")
+                            when {
+                                p1.recorrente -> "Todo mês, a partir de ${dataCurta(p1.quando)}" +
+                                    (p1.fim?.let { " até ${monthLabel(it)} (${p1.totalRepeticoes} meses)" } ?: ", sem data final")
+                                previa.size > 1 -> "${previa.size}x de ${brl(p1.valor)}" +
+                                    (if (previa.last().valor != p1.valor) " (última ${brl(previa.last().valor)})" else "") +
+                                    " • 1ª vence em ${dataCurta(p1.quando)} • última em ${dataCurta(previa.last().quando)}"
+                                else -> "Vence em ${dataCurta(p1.quando)}"
+                            }
                         )
                     }
-                } else if (!novo && despesa) {
+                } else if (l.recorrente) {
+                    SmallNote(
+                        "Repete todo mês desde ${monthLabel(l.inicioMes)}" +
+                            (l.fim?.let { " até ${monthLabel(it)}." } ?: ", sem data final.") +
+                            " As alterações valem para todos os meses."
+                    )
+                    ChoiceChips(listOf(false, true), l.fim != null, { if (it) "Até um mês" else "Sem data final" }) {
+                        l = l.copy(fim = if (it) (l.fim ?: l.inicioMes.plusMonths(11)) else null)
+                    }
+                    l.fim?.let { f -> MonthStepper("Último mês", f) { l = l.copy(fim = if (it < l.inicioMes) l.inicioMes else it) } }
+                    if (mes != null) {
+                        TextButton(onClick = { if (confirmSerie == 1) onPularMes() else confirmSerie = 1 }) {
+                            Text(if (confirmSerie == 1) "Toque de novo para pular ${monthLabel(mes)}" else "Não acontece em ${monthLabel(mes)}")
+                        }
+                        TextButton(onClick = { if (confirmSerie == 2) onEncerrar() else confirmSerie = 2 }) {
+                            Text(
+                                if (confirmSerie == 2) "Toque de novo para encerrar" else "Encerrar a partir de ${monthLabel(mes)}",
+                                color = ExpenseColor,
+                            )
+                        }
+                    }
+                } else if (despesa) {
                     if (l.vencimento != null || l.parcelado) {
                         AssistChip(
                             onClick = { pickDate = 1 },
@@ -368,7 +427,8 @@ fun LancamentoDialog(
                     TextButton(onClick = { if (confirmDelete == 1) onDelete() else confirmDelete = 1 }) {
                         Text(
                             if (confirmDelete == 1) "Toque de novo para excluir"
-                            else if (l.parcelado) "Excluir só esta parcela" else "Excluir lançamento",
+                            else if (l.parcelado) "Excluir só esta parcela"
+                            else if (l.recorrente) "Excluir todos os meses" else "Excluir lançamento",
                             color = ExpenseColor,
                         )
                     }

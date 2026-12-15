@@ -94,7 +94,13 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
     val tab = Tab.valueOf(tabName)
     var infoSub by rememberSaveable { mutableIntStateOf(0) }
     var editConta by remember { mutableStateOf<Pair<Conta, Boolean>?>(null) }
-    var editLanc by remember { mutableStateOf<Pair<Lancamento, Boolean>?>(null) }
+    // lançamento em edição, se é novo, e o mês da ocorrência tocada (para os que repetem)
+    var editLanc by remember { mutableStateOf<Triple<Lancamento, Boolean, YearMonth?>?>(null) }
+    // Uma ocorrência de lançamento que repete é uma cópia: edita sempre o original.
+    val abrirLanc: (Lancamento) -> Unit = { l ->
+        val orig = st.data.lancamentos.firstOrNull { it.id == l.id } ?: l
+        editLanc = Triple(orig, false, YearMonth.from(l.quando))
+    }
     val snackbar = remember { SnackbarHostState() }
 
     LaunchedEffect(st.message) {
@@ -115,14 +121,16 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
             onDismiss = { editConta = null },
         )
     }
-    editLanc?.let { (l, novo) ->
+    editLanc?.let { (l, novo, mes) ->
         LancamentoDialog(
-            inicial = l, novo = novo,
+            inicial = l, novo = novo, mes = mes,
             sugestoesConta = (d.lancamentos.map { it.conta } + d.contas.map { it.origem })
                 .filter { it.isNotBlank() }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key },
             onSave = { vm.salvarLancamentos(it); editLanc = null },
             onDelete = { vm.excluirLancamento(l.id); editLanc = null },
             onDeleteGrupo = { vm.excluirGrupo(l.grupo); editLanc = null },
+            onPularMes = { mes?.let { vm.pularMes(l.id, it) }; editLanc = null },
+            onEncerrar = { mes?.let { vm.encerrarEm(l.id, it) }; editLanc = null },
             onDismiss = { editLanc = null },
         )
     }
@@ -148,7 +156,7 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
         },
         floatingActionButton = {
             when {
-                tab == Tab.SUMMARY || tab == Tab.LEDGER -> FloatingActionButton(onClick = { editLanc = novoLancamento(st.month) to true }) {
+                tab == Tab.SUMMARY || tab == Tab.LEDGER -> FloatingActionButton(onClick = { editLanc = Triple(novoLancamento(st.month), true, null) }) {
                     Icon(Icons.Filled.Add, "Novo lançamento")
                 }
                 tab == Tab.INFO && infoSub == 1 -> FloatingActionButton(onClick = { editConta = Conta(inicio = st.month) to true }) {
@@ -175,10 +183,10 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
                     onPeriod = vm::selectPeriod,
                     onTogglePago = vm::alternarPago,
                     onEditConta = { editConta = it to false },
-                    onEditLancamento = { editLanc = it to false },
+                    onEditLancamento = abrirLanc,
                     onAbrirInfo = { tabName = Tab.INFO.name; infoSub = 0 },
                 )
-                Tab.LEDGER -> LancamentosScreen(st, onCategoryFilter = vm::setCategoryFilter, onEdit = { editLanc = it to false })
+                Tab.LEDGER -> LancamentosScreen(st, onCategoryFilter = vm::setCategoryFilter, onEdit = abrirLanc)
                 Tab.INFO -> InfoScreen(st, infoSub, { infoSub = it }, vm::setPerfil) { editConta = it to false }
                 Tab.SETTINGS -> AjustesScreen(st, vm::exportar, vm::importar, vm::apagarTudo)
             }
