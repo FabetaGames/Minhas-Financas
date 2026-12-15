@@ -25,6 +25,19 @@ Para atualizar, instale a versão nova por cima: os dados continuam salvos.
 
 Os testes em `app/src/test` conferem esses cálculos a cada compilação.
 
+## Planilha do Google (opcional)
+
+Na aba **Info → Planilha**, o app pode preencher e manter atualizada uma planilha sua, com as abas
+**info**, **Despesas do Mês** (um bloco por salário, com Despesas, Parcelas, Valor, Próx Mês, Próx 2 Mês, Total e Sobra / Falta),
+**uma aba por cartão ou grupo** (Compra, Prox. Parcela, Parcelas, Valor, Próx Mês, Restante) e **Lançamentos**.
+
+1. Crie uma planilha em branco e abra **Extensões → Apps Script**.
+2. No app, toque em **Copiar script** (ele já vem com a sua senha) e cole no editor. O mesmo script está em `apps-script/Planilha.gs`.
+3. **Implantar → Nova implantação → App da Web**, executar como *Eu*, acesso *Qualquer pessoa*. Autorize.
+4. Cole a URL `/exec` no app e toque em **Conectar**.
+
+Depois disso, a planilha se atualiza sozinha alguns segundos depois de cada mudança no app. O script só consegue mexer na planilha onde foi colado (`@OnlyCurrentDoc`) e só aceita dados com a senha. Abas criadas à mão não são alteradas.
+
 ## Como o APK é gerado
 
 Cada envio para a branch `main` roda o GitHub Actions (`.github/workflows/build.yml`): testa, compila e publica o APK em Releases.
