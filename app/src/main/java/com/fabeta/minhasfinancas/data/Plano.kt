@@ -47,8 +47,8 @@ object Plano {
         // Autônomo: contribuição e custos saem do primeiro pagamento.
         if (d.perfil.tipo == TipoTrabalho.AUTONOMO) {
             val r = Salario.autonomo(d.perfil.autonomo)
-            if (r.inss > 0) itens[0] += ItemBloco(r.inssLabel, r.inss, detalhe = "Automático (Ajustes)")
-            if (r.custos > 0) itens[0] += ItemBloco("Custos do trabalho", r.custos, detalhe = "Automático (Ajustes)")
+            if (r.inss > 0) itens[0] += ItemBloco(r.inssLabel, r.inss, detalhe = "Automático (aba Info)")
+            if (r.custos > 0) itens[0] += ItemBloco("Custos do trabalho", r.custos, detalhe = "Automático (aba Info)")
         }
 
         // Lançamentos: entram no pagamento que cobre o vencimento (ou a data).
