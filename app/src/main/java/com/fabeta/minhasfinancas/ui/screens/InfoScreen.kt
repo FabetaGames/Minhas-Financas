@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.fabeta.minhasfinancas.data.AppData
 import com.fabeta.minhasfinancas.data.Conta
 import com.fabeta.minhasfinancas.data.ContribuicaoInss
@@ -409,6 +410,8 @@ fun ContaDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        // Só fecha por Cancelar, Salvar ou pelo botão voltar: tocar fora não perde o que foi digitado.
+        properties = DialogProperties(dismissOnClickOutside = false),
         title = { Text(if (novo) "Nova conta" else "Editar conta") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {

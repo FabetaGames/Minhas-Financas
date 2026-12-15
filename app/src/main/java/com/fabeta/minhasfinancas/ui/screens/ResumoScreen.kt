@@ -173,7 +173,12 @@ fun ResumoScreen(
                         selected = whole,
                         onClick = { q = n },
                         shape = SegmentedButtonDefaults.itemShape(index = n, count = n + 1),
-                        label = { Text("Mês todo", maxLines = 1, style = MaterialTheme.typography.labelLarge) },
+                        label = {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("Mês todo", maxLines = 1, style = MaterialTheme.typography.labelLarge)
+                                Text("$n pagamentos", maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                            }
+                        },
                     )
                 }
             }

@@ -56,6 +56,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.fabeta.minhasfinancas.data.Kind
 import com.fabeta.minhasfinancas.data.Lancamento
 import com.fabeta.minhasfinancas.data.gerarParcelas
@@ -258,6 +259,7 @@ fun LancamentoDialog(
         val state = rememberDatePickerState(initialSelectedDateMillis = atual.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
         DatePickerDialog(
             onDismissRequest = { pickDate = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),
             confirmButton = {
                 TextButton(onClick = {
                     state.selectedDateMillis?.let {
@@ -291,6 +293,8 @@ fun LancamentoDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        // Só fecha por Cancelar, Salvar ou pelo botão voltar: tocar fora não perde o que foi digitado.
+        properties = DialogProperties(dismissOnClickOutside = false),
         title = {
             Text(
                 when {
