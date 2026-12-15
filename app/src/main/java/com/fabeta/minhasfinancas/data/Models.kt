@@ -124,7 +124,11 @@ data class Lancamento(
     val recorrente: Boolean = false, // repete todo mês a partir de `quando`
     val fim: YearMonth? = null, // último mês da repetição (null = sem data final)
     val pulados: Set<String> = emptySet(), // meses em que não acontece ("2027-03")
+    val minutosExtras: Int = 0, // horas extras trabalhadas no dia (em minutos)
+    val pctExtra: Double = 0.0, // adicional pago sobre a hora (50 = 50%)
+    val valorHora: Double = 0.0, // valor da hora normal usado no cálculo
 ) {
+    val horaExtra: Boolean get() = minutosExtras > 0
     /** Data que vale para o planejamento: o vencimento, ou a data do lançamento. */
     val quando: LocalDate get() = vencimento ?: data
     val parcelado: Boolean get() = parcelas > 1
@@ -141,7 +145,7 @@ data class Lancamento(
         val dia = ym.atDay(quando.dayOfMonth.coerceAtMost(ym.lengthOfMonth()))
         return copy(vencimento = if (vencimento != null) dia else null, data = if (vencimento != null) data else dia)
     }
-    val titulo: String get() = descricao.ifBlank { categoria.ifBlank { if (kind == Kind.INCOME) "Receita" else "Despesa" } }
+    val titulo: String get() = descricao.ifBlank { if (horaExtra) "Horas extras" else null } ?: descricao.ifBlank { categoria.ifBlank { if (kind == Kind.INCOME) "Receita" else "Despesa" } }
 }
 
 data class AppData(
@@ -210,6 +214,7 @@ object Json {
                         put("parcela", l.parcela); put("parcelas", l.parcelas); put("grupo", l.grupo)
                         put("recorrente", l.recorrente); l.fim?.let { put("fim", it.toString()) }
                         put("pulados", JSONArray(l.pulados.toList()))
+                        put("minutosExtras", l.minutosExtras); put("pctExtra", l.pctExtra); put("valorHora", l.valorHora)
                     })
                 }
             })
@@ -275,6 +280,7 @@ object Json {
                         recorrente = l.optBoolean("recorrente"),
                         fim = l.optString("fim").takeIf { it.isNotBlank() }?.let { YearMonth.parse(it) },
                         pulados = l.optJSONArray("pulados")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet(),
+                        minutosExtras = l.optInt("minutosExtras", 0), pctExtra = l.d("pctExtra"), valorHora = l.d("valorHora"),
                     )
                 }.getOrNull()
             }
@@ -321,3 +327,9 @@ fun gerarRecorrente(base: Lancamento, meses: Int?, diaVencimento: Int?): Lancame
         parcela = 1, parcelas = 1, grupo = "",
     )
 }
+
+fun horasTexto(minutos: Int): String = "%dh%02d".format(minutos / 60, minutos % 60)
+
+/** Valor bruto das horas extras: horas × valor da hora × (1 + adicional). */
+fun valorHorasExtras(minutos: Int, valorHora: Double, pct: Double): Double =
+    Math.round(minutos / 60.0 * valorHora * (1 + pct / 100.0) * 100) / 100.0

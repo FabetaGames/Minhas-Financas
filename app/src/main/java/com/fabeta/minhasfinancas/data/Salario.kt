@@ -111,6 +111,16 @@ object Salario {
         return Holerite(bruto, if (bruto > 0) bruto / jornada else 0.0, adicionais, proventos, inss, ir, desc, desc.sumOf { it.second })
     }
 
+    /** Valor da hora normal usado nas horas extras (CLT: salário + periculosidade ÷ jornada; diária: ÷ 8h). */
+    fun valorHora(p: Perfil): Double = when (p.tipo) {
+        TipoTrabalho.CLT -> {
+            val c = p.clt
+            val j = if (c.jornada > 0) c.jornada else 220.0
+            (c.bruto + if (c.periculosidade) c.bruto * 0.30 else 0.0) / j
+        }
+        TipoTrabalho.AUTONOMO -> if (p.autonomo.frequencia == Frequencia.DIARIO) p.autonomo.valor / 8.0 else 0.0
+    }
+
     fun autonomo(a: PerfilAutonomo): RendaAutonomo {
         val dias = a.diasPorSemana.coerceIn(1, 7)
         val mes = when (a.frequencia) {
@@ -188,6 +198,13 @@ object Pagamentos {
                 }
             }
         }
+    }
+
+    /** CLT: as horas extras de um dia entram no salário do mês seguinte. */
+    fun proximoSalario(p: Perfil, dia: java.time.LocalDate): java.time.LocalDate? {
+        if (p.tipo != TipoTrabalho.CLT) return null
+        val ym = YearMonth.from(dia).plusMonths(1)
+        return ym.atDay(p.clt.diaPagamento.coerceIn(1, ym.lengthOfMonth()))
     }
 
     /** Índice do pagamento que cobre um dia do mês: o último cujo dia já chegou (antes do 1º, o último do mês). */

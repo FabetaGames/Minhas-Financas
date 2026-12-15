@@ -60,6 +60,11 @@ import androidx.compose.ui.window.DialogProperties
 import com.fabeta.minhasfinancas.data.Kind
 import com.fabeta.minhasfinancas.data.Lancamento
 import com.fabeta.minhasfinancas.data.gerarParcelas
+import com.fabeta.minhasfinancas.data.horasTexto
+import com.fabeta.minhasfinancas.data.valorHorasExtras
+import com.fabeta.minhasfinancas.ui.valorCampo
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
 import com.fabeta.minhasfinancas.data.gerarRecorrente
 import com.fabeta.minhasfinancas.ui.components.MonthStepper
 import com.fabeta.minhasfinancas.ui.components.ChoiceChips
@@ -107,15 +112,18 @@ fun LancamentosScreen(
 
     val list = remember(all, query, kindFilter, onlyMonth, month, cat) {
         val q = norm(query)
-        (if (onlyMonth) st.data.lancamentosDoMes(month) else all).filter { t ->
+        // Horas extras aparecem no dia trabalhado; o resto, na data em que vence.
+        (if (onlyMonth) st.data.lancamentosDoMes(month).filterNot { it.horaExtra } + all.filter { it.horaExtra && YearMonth.from(it.data) == month }
+        else all).filter { t ->
                 (kindFilter == 0 || (kindFilter == 1 && t.kind == Kind.INCOME) || (kindFilter == 2 && t.kind == Kind.EXPENSE)) &&
                 (cat == null || t.categoria == cat) &&
                 (q.isEmpty() || norm(t.descricao + " " + t.categoria + " " + t.conta).contains(q))
-        }.sortedWith(compareByDescending<Lancamento> { it.quando }.thenByDescending { it.id })
+        }.sortedWith(compareByDescending<Lancamento> { diaDaLista(it) }.thenByDescending { it.id })
     }
     val income = list.filter { it.kind == Kind.INCOME }.sumOf { it.valor }
     val expense = list.filter { it.kind == Kind.EXPENSE }.sumOf { it.valor }
-    val groups = remember(list) { list.groupBy { it.quando } }
+    val groups = remember(list) { list.groupBy { diaDaLista(it) } }
+    val horasMes = list.filter { it.horaExtra }
 
     Column(Modifier.fillMaxSize()) {
         OutlinedTextField(
@@ -153,6 +161,14 @@ fun LancamentosScreen(
             )
             Text("+" + brl(income), color = IncomeColor, style = MaterialTheme.typography.labelMedium)
             Text("   −" + brl(expense), color = ExpenseColor, style = MaterialTheme.typography.labelMedium)
+        }
+
+        if (horasMes.isNotEmpty()) {
+            Text(
+                "Horas extras: ${horasTexto(horasMes.sumOf { it.minutosExtras })} • ${brl(horasMes.sumOf { it.valor })} (bruto)",
+                Modifier.padding(horizontal = 16.dp).padding(bottom = 6.dp),
+                style = MaterialTheme.typography.labelMedium, color = IncomeColor,
+            )
         }
 
         if (list.isEmpty()) {
@@ -206,9 +222,10 @@ private fun TransactionRow(t: Lancamento, onClick: () -> Unit) {
             val sub = (
                 listOf(t.categoria, t.conta).filter { it.isNotBlank() && it != t.titulo } +
                     listOfNotNull(
+                        if (t.horaExtra) "${horasTexto(t.minutosExtras)} a ${valorCampo(t.pctExtra)}% • dia ${dataCurta(t.data)}" else null,
                         if (t.parcelado) "Parcela ${t.parcela}/${t.parcelas}" else null,
                         if (t.recorrente) (t.fim?.let { "até ${monthShort(it)}/${it.year % 100}" } ?: "todo mês") else null,
-                        if (t.vencimento != null && t.vencimento != t.data) "compra em ${dataCurta(t.data)}" else null,
+                        if (!t.horaExtra && t.vencimento != null && t.vencimento != t.data) "compra em ${dataCurta(t.data)}" else null,
                     )
                 ).joinToString(" • ")
             if (sub.isNotEmpty()) {
@@ -234,6 +251,8 @@ fun LancamentoDialog(
     novo: Boolean,
     sugestoesConta: List<String>,
     mes: YearMonth?, // mês da ocorrência tocada (para os que repetem)
+    valorHoraPadrao: Double,
+    proximoSalario: (LocalDate) -> LocalDate?,
     onSave: (List<Lancamento>) -> Unit,
     onDelete: () -> Unit,
     onDeleteGrupo: () -> Unit,
@@ -253,6 +272,23 @@ fun LancamentoDialog(
     var valorTotal by remember { mutableStateOf(true) }
     var temVencimento by remember { mutableStateOf(false) }
     var diaVenc by remember { mutableIntStateOf(10) }
+    // Hora extra
+    var he by remember { mutableStateOf(inicial.horaExtra) }
+    var heHoras by remember { mutableIntStateOf(inicial.minutosExtras / 60) }
+    var heMin by remember { mutableIntStateOf(inicial.minutosExtras % 60) }
+    var hePct by remember { mutableStateOf(if (inicial.horaExtra) inicial.pctExtra else 50.0) }
+    var heHora by remember { mutableStateOf(if (inicial.horaExtra) inicial.valorHora else valorHoraPadrao) }
+    var heProximo by remember { mutableStateOf(if (inicial.horaExtra) inicial.vencimento != null else proximoSalario(inicial.data) != null) }
+    val heMinutos = heHoras * 60 + heMin
+    val heValor = valorHorasExtras(heMinutos, heHora, hePct)
+    val heLanc: () -> Lancamento = {
+        l.copy(
+            kind = Kind.INCOME, valor = heValor, descricao = l.descricao.trim(), categoria = "Horas extras", conta = l.conta.trim(),
+            minutosExtras = heMinutos, pctExtra = hePct, valorHora = heHora,
+            vencimento = if (heProximo) proximoSalario(l.data) else null,
+            recorrente = false, fim = null, parcela = 1, parcelas = 1, grupo = "",
+        )
+    }
 
     pickDate?.let { alvo ->
         val atual = if (alvo == 1) l.quando else l.data
@@ -300,6 +336,7 @@ fun LancamentoDialog(
                 when {
                     novo -> "Novo lançamento"
                     l.parcelado -> "Parcela ${l.parcela} de ${l.parcelas}"
+                    he -> if (novo) "Horas extras" else "Editar horas extras"
                     l.recorrente -> if (despesa) "Despesa mensal" else "Receita mensal"
                     else -> "Editar lançamento"
                 }
@@ -307,16 +344,62 @@ fun LancamentoDialog(
         },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                if (novo || !l.recorrente) SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                     SegmentedButton(
-                        selected = l.kind == Kind.EXPENSE, onClick = { l = l.copy(kind = Kind.EXPENSE) },
-                        shape = SegmentedButtonDefaults.itemShape(0, 2), label = { Text("Despesa") },
+                        selected = !he && l.kind == Kind.EXPENSE, onClick = { he = false; l = l.copy(kind = Kind.EXPENSE) },
+                        shape = SegmentedButtonDefaults.itemShape(0, 3), label = { Text("Despesa", maxLines = 1) },
                     )
                     SegmentedButton(
-                        selected = l.kind == Kind.INCOME, onClick = { l = l.copy(kind = Kind.INCOME) },
-                        shape = SegmentedButtonDefaults.itemShape(1, 2), label = { Text("Receita") },
+                        selected = !he && l.kind == Kind.INCOME, onClick = { he = false; l = l.copy(kind = Kind.INCOME) },
+                        shape = SegmentedButtonDefaults.itemShape(1, 3), label = { Text("Receita", maxLines = 1) },
+                    )
+                    SegmentedButton(
+                        selected = he, onClick = { he = true },
+                        shape = SegmentedButtonDefaults.itemShape(2, 3), label = { Text("Hora extra", maxLines = 1) },
                     )
                 }
+                if (he) {
+                    AssistChip(
+                        onClick = { pickDate = 0 },
+                        label = { Text("Dia trabalhado: " + dataCurta(l.data)) },
+                        leadingIcon = { Icon(Icons.Filled.DateRange, null) },
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        NumberField("Horas", heHoras.toDouble(), { heHoras = it.toInt().coerceIn(0, 24) }, Modifier.weight(1f), "h")
+                        NumberField("Minutos", heMin.toDouble(), { heMin = it.toInt().coerceIn(0, 59) }, Modifier.weight(1f), "min")
+                    }
+                    Text("Adicional pago", style = MaterialTheme.typography.labelMedium)
+                    val pcts = listOf(50.0, 60.0, 70.0, 75.0, 100.0)
+                    ChoiceChips(pcts + (-1.0), if (hePct in pcts) hePct else -1.0, { if (it < 0) "Outro" else "${it.toInt()}%" }) {
+                        hePct = if (it < 0) (if (hePct in pcts) 80.0 else hePct) else it
+                    }
+                    if (hePct !in pcts) {
+                        NumberField("Adicional", hePct, { hePct = it.coerceIn(0.0, 500.0) }, suffix = "%")
+                    }
+                    MoneyField("Valor da hora normal", heHora, { heHora = it })
+                    if (valorHoraPadrao > 0 && heHora != valorHoraPadrao) {
+                        TextButton(onClick = { heHora = valorHoraPadrao }) { Text("Usar o do meu salário: " + brl(valorHoraPadrao)) }
+                    } else if (valorHoraPadrao <= 0) {
+                        SmallNote("Informe o valor da sua hora. Se for CLT, preencha o salário na aba Info que ele sai sozinho.")
+                    }
+                    proximoSalario(l.data)?.let { prox ->
+                        SwitchRow("Recebo no salário seguinte", heProximo, { heProximo = it }, "Entra no pagamento de ${dataCurta(prox)}")
+                    }
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(12.dp)
+                    ) {
+                        Text(
+                            "${horasTexto(heMinutos)} × ${brl(heHora)} + ${valorCampo(hePct)}%",
+                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(brl(heValor), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = IncomeColor)
+                        SmallNote("Valor bruto, antes de INSS e IR.")
+                    }
+                    OutlinedTextField(
+                        l.descricao, { l = l.copy(descricao = it) }, label = { Text("Observação (opcional)") }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
+                    )
+                } else {
                 MoneyField(
                     if (novo && despesa && parcelar) (if (valorTotal) "Valor total da compra" else "Valor de cada parcela")
                     else if (l.parcelado) "Valor desta parcela" else "Valor",
@@ -426,6 +509,7 @@ fun LancamentoDialog(
                         }
                     }
                 }
+                }
                 if (!novo) {
                     Spacer(Modifier.height(4.dp))
                     TextButton(onClick = { if (confirmDelete == 1) onDelete() else confirmDelete = 1 }) {
@@ -448,11 +532,16 @@ fun LancamentoDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(gerar()) }, enabled = l.valor > 0) { Text("Salvar") }
+            TextButton(
+                onClick = { onSave(if (he) listOf(heLanc()) else gerar()) },
+                enabled = if (he) heMinutos > 0 && heValor > 0 else l.valor > 0,
+            ) { Text("Salvar") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
     )
 }
+
+private fun diaDaLista(l: Lancamento): LocalDate = if (l.horaExtra) l.data else l.quando
 
 fun novoLancamento(month: YearMonth): Lancamento {
     val hoje = LocalDate.now()

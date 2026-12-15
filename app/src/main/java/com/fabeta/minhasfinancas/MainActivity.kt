@@ -124,6 +124,8 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
     editLanc?.let { (l, novo, mes) ->
         LancamentoDialog(
             inicial = l, novo = novo, mes = mes,
+            valorHoraPadrao = Salario.valorHora(d.perfil),
+            proximoSalario = { Pagamentos.proximoSalario(d.perfil, it) },
             sugestoesConta = (d.lancamentos.map { it.conta } + d.contas.map { it.origem })
                 .filter { it.isNotBlank() }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key },
             onSave = { vm.salvarLancamentos(it); editLanc = null },

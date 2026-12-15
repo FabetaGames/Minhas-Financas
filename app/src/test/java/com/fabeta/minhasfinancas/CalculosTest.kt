@@ -15,6 +15,8 @@ import com.fabeta.minhasfinancas.data.TipoConta
 import com.fabeta.minhasfinancas.data.TipoTrabalho
 import com.fabeta.minhasfinancas.data.gerarParcelas
 import com.fabeta.minhasfinancas.data.gerarRecorrente
+import com.fabeta.minhasfinancas.data.valorHorasExtras
+import com.fabeta.minhasfinancas.data.horasTexto
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -178,4 +180,24 @@ class CalculosTest {
     }
 
     private fun desc() = gerarRecorrente(Lancamento(data = LocalDate.of(2026, 12, 1), descricao = "Academia", valor = 50.0), null, 20)
+
+    @Test fun horasExtrasDoDia() {
+        // Planilha: bruto 2.410,83 + periculosidade, jornada 220h -> hora de R$ 14,25
+        val perfil = Perfil(clt = PerfilClt(bruto = 2410.83, periculosidade = true, diaPagamento = 1, adiantamento = true, diaAdiantamento = 15))
+        val hora = Salario.valorHora(perfil)
+        assertEquals(14.25, hora, e)
+        // 2h30 a 50%
+        assertEquals(53.42, valorHorasExtras(150, hora, 50.0), e)
+        assertEquals("2h30", horasTexto(150))
+        // Feitas em 10/12, entram no salário de 01/01
+        val prox = Pagamentos.proximoSalario(perfil, LocalDate.of(2026, 12, 10))
+        assertEquals(LocalDate.of(2027, 1, 1), prox)
+        val l = Lancamento(data = LocalDate.of(2026, 12, 10), kind = Kind.INCOME, valor = 53.42, minutosExtras = 150, pctExtra = 50.0, valorHora = hora, vencimento = prox)
+        val d = AppData(perfil = perfil, lancamentos = listOf(l), configurado = true)
+        val jan = Plano.blocos(d, YearMonth.of(2027, 1))
+        val semHe = Plano.blocos(d.copy(lancamentos = emptyList()), YearMonth.of(2027, 1))
+        assertEquals(53.42, jan[0].entrada - semHe[0].entrada, e)
+        assertEquals(semHe[0].entrada, Plano.blocos(d, YearMonth.of(2026, 12)).let { Plano.blocos(d.copy(lancamentos = emptyList()), YearMonth.of(2026, 12))[0].entrada }, e)
+        assertEquals("Horas extras", l.titulo)
+    }
 }
