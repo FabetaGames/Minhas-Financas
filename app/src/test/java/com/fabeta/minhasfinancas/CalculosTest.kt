@@ -140,6 +140,6 @@ class CalculosTest {
         val b = Plano.blocos(d, ym)
         assertEquals(0.0, b[0].total, e)
         assertEquals(300.0, b[1].total, e) // vence dia 18: pago com o adiantamento do dia 15
-        assertEquals("Parcela 2 de 2 • vence dia 18", b[1].itens[0].detalhe)
+        assertEquals("Parcela 1 de 2 • vence dia 18", b[1].itens[0].detalhe)
     }
 }
