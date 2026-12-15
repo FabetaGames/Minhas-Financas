@@ -14,6 +14,9 @@ import com.fabeta.minhasfinancas.data.Storage
 import com.fabeta.minhasfinancas.data.Planilha
 import com.fabeta.minhasfinancas.data.PlanilhaConfig
 import com.fabeta.minhasfinancas.data.PlanilhaEnvio
+import com.fabeta.minhasfinancas.data.GoogleAuth
+import com.fabeta.minhasfinancas.data.GoogleApiException
+import com.fabeta.minhasfinancas.data.GoogleSheets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -98,11 +101,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (!cfg.conectada) return
             _state.update { it.copy(enviando = true) }
             val d = _state.value.data
+            var abasEnviadas: List<String>? = null
+            var novaPlanilha: GoogleSheets.Criada? = null
             val resultado = withContext(Dispatchers.IO) {
                 runCatching {
-                    val corpo = PlanilhaEnvio.payload(Planilha.abas(d), cfg.token)
-                    val r = PlanilhaEnvio.enviar(cfg.url, corpo)
-                    if (!r.optBoolean("ok")) throw IOException(r.optString("error").ifBlank { "A planilha recusou os dados." })
+                    val abas = Planilha.abas(d)
+                    if (cfg.google) {
+                        val token = tokenGoogle ?: GoogleAuth.tokenSilencioso(getApplication())
+                        tokenGoogle = null
+                        try {
+                            GoogleSheets.escrever(token, cfg.planilhaId, abas, cfg.abasGoogle)
+                        } catch (e: GoogleApiException) {
+                            if (e.code != 404) throw e
+                            // A planilha foi apagada: cria outra e escreve nela.
+                            val nova = GoogleSheets.criar(token)
+                            novaPlanilha = nova
+                            GoogleSheets.escrever(token, nova.id, abas, emptyList())
+                        }
+                        abasEnviadas = abas.map { it.nome }
+                    } else {
+                        val corpo = PlanilhaEnvio.payload(abas, cfg.token)
+                        val r = PlanilhaEnvio.enviar(cfg.url, corpo)
+                        if (!r.optBoolean("ok")) throw IOException(r.optString("error").ifBlank { "A planilha recusou os dados." })
+                    }
                 }
             }
             val agora = LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd/MM/yyyy 'às' HH:mm"))
@@ -114,6 +135,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         ultimoEnvio = if (resultado.isSuccess) agora else it.planilha.ultimoEnvio,
                         erro = resultado.exceptionOrNull()?.let { e -> mensagemErro(e) } ?: "",
                         pendente = resultado.isFailure || mudouNoMeio,
+                        abasGoogle = abasEnviadas ?: it.planilha.abasGoogle,
+                        planilhaId = novaPlanilha?.id ?: it.planilha.planilhaId,
+                        planilhaUrl = novaPlanilha?.url ?: it.planilha.planilhaUrl,
                     )
                 )
             }
@@ -132,7 +156,37 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         else -> e.message ?: "erro desconhecido."
     }
 
-    fun setPlanilhaUrl(url: String) = editSemEnvio { it.copy(planilha = it.planilha.copy(url = url.trim(), erro = "")) }
+    // ---- Conectar com o Google
+
+    private var tokenGoogle: String? = null
+
+    /** Chamado depois que a pessoa autorizou na tela do Google. Cria a planilha (na 1ª vez) e envia. */
+    fun googleAutorizado(token: String) {
+        viewModelScope.launch {
+            val cfg = _state.value.data.planilha
+            if (cfg.modo == "google" && cfg.planilhaId.isNotBlank()) {
+                tokenGoogle = token
+                enviarPlanilha(manual = true)
+                return@launch
+            }
+            _state.update { it.copy(enviando = true) }
+            val criada = withContext(Dispatchers.IO) { runCatching { GoogleSheets.criar(token) } }
+            _state.update { it.copy(enviando = false) }
+            criada.onSuccess { c ->
+                editSemEnvio { it.copy(planilha = it.planilha.copy(modo = "google", planilhaId = c.id, planilhaUrl = c.url, abasGoogle = emptyList(), erro = "")) }
+                tokenGoogle = token
+                enviarPlanilha(manual = true)
+            }.onFailure { e ->
+                _state.update { it.copy(message = "Não deu para criar a planilha: " + (e.message ?: "erro")) }
+            }
+        }
+    }
+
+    fun erroGoogle(e: Throwable) = _state.update { it.copy(message = "Não conectou: " + GoogleAuth.explicar(e)) }
+
+    fun desconectarGoogle() = editSemEnvio { it.copy(planilha = it.planilha.copy(modo = "", planilhaId = "", planilhaUrl = "", abasGoogle = emptyList(), erro = "", pendente = false)) }
+
+    fun setPlanilhaUrl(url: String) = editSemEnvio { it.copy(planilha = it.planilha.copy(url = url.trim(), erro = "", modo = "")) }
 
     /** Gera a senha que vai dentro do script (uma vez só). */
     fun garantirToken() {
@@ -143,7 +197,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         editSemEnvio { it.copy(planilha = it.planilha.copy(token = t)) }
     }
 
-    fun desconectarPlanilha() = editSemEnvio { it.copy(planilha = PlanilhaConfig(token = it.planilha.token)) }
+    fun desconectarPlanilha() = editSemEnvio { it.copy(planilha = it.planilha.copy(url = "", erro = "", pendente = false)) }
 
     fun testarPlanilha() {
         val cfg = _state.value.data.planilha

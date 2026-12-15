@@ -1,5 +1,13 @@
 package com.fabeta.minhasfinancas.ui.screens
 
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import com.fabeta.minhasfinancas.data.GoogleAuth
+import com.google.android.gms.auth.api.identity.Identity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -52,55 +60,93 @@ fun PlanilhaScreen(
     onEnviar: () -> Unit,
     onDesconectar: () -> Unit,
     onAviso: (String) -> Unit,
+    onGoogleToken: (String) -> Unit,
+    onGoogleErro: (Throwable) -> Unit,
+    onDesconectarGoogle: () -> Unit,
 ) {
     LaunchedEffect(Unit) { onGarantirToken() }
     val ctx = LocalContext.current
     val clipboard = LocalClipboardManager.current
     var url by remember { mutableStateOf(cfg.url) }
     var confirmar by remember { mutableStateOf(false) }
+    var confirmarGoogle by remember { mutableStateOf(false) }
+    var verScript by remember { mutableStateOf(cfg.modo != "google" && cfg.scriptValido) }
+
+    // Tela de permissão do Google (aparece só na primeira vez ou se a permissão foi retirada).
+    val autorizar = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
+        if (res.resultCode == Activity.RESULT_OK) {
+            runCatching { Identity.getAuthorizationClient(ctx).getAuthorizationResultFromIntent(res.data) }
+                .onSuccess { r -> r.accessToken?.let(onGoogleToken) ?: onAviso("O Google não devolveu a permissão.") }
+                .onFailure(onGoogleErro)
+        } else {
+            onAviso("Conexão cancelada.")
+        }
+    }
+    val conectarGoogle: () -> Unit = {
+        Identity.getAuthorizationClient(ctx).authorize(GoogleAuth.pedido())
+            .addOnSuccessListener { r ->
+                val pi = r.pendingIntent
+                if (r.hasResolution() && pi != null) autorizar.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+                else r.accessToken?.let(onGoogleToken) ?: onAviso("O Google não devolveu a permissão.")
+            }
+            .addOnFailureListener(onGoogleErro)
+    }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        if (cfg.conectada) {
-            SectionCard("Planilha conectada") {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (enviando) {
-                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.size(8.dp))
-                        Text("Atualizando a planilha…", style = MaterialTheme.typography.bodyMedium)
-                    } else {
-                        val txt = when {
-                            cfg.erro.isNotBlank() -> "Não atualizou: ${cfg.erro}"
-                            cfg.pendente -> "Mudanças esperando para enviar…"
-                            cfg.ultimoEnvio.isNotBlank() -> "Atualizada em ${cfg.ultimoEnvio}"
-                            else -> "Ainda não enviada"
-                        }
-                        Text(
-                            txt, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
-                            color = if (cfg.erro.isNotBlank()) ExpenseColor else if (cfg.pendente) MaterialTheme.colorScheme.onSurface else IncomeColor,
-                        )
-                    }
+        if (cfg.google) {
+            SectionCard("Planilha no seu Google Drive") {
+                Status(cfg, enviando)
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = {
+                        val link = cfg.planilhaUrl.ifBlank { "https://docs.google.com/spreadsheets/d/${cfg.planilhaId}/edit" }
+                        runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Abrir planilha") }
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(onClick = conectarGoogle, enabled = !enviando, modifier = Modifier.fillMaxWidth()) { Text("Atualizar agora") }
+                Spacer(Modifier.height(6.dp))
+                SmallNote("A planilha se chama \"Minhas Finanças\" e se atualiza sozinha alguns segundos depois de cada mudança no app. Sem internet, ela fica pendente e vai assim que der.")
+                TextButton(onClick = { if (confirmarGoogle) { onDesconectarGoogle(); confirmarGoogle = false } else confirmarGoogle = true }) {
+                    Text(if (confirmarGoogle) "Toque de novo para desconectar" else "Desconectar", color = ExpenseColor)
                 }
+                if (confirmarGoogle) SmallNote("A planilha continua no seu Drive; o app só para de atualizá-la.")
+            }
+        } else {
+            SectionCard("Planilha do Google (opcional)") {
+                Text(
+                    "Toque em Conectar, escolha sua conta Google e pronto: o app cria a planilha \"Minhas Finanças\" no seu Drive " +
+                        "e mantém atualizadas as abas info, Despesas do Mês, uma aba por cartão e Lançamentos.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                Button(onClick = conectarGoogle, enabled = !enviando, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+                    if (enviando) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                    else Text("Conectar com o Google")
+                }
+                Spacer(Modifier.height(6.dp))
+                SmallNote("O app só consegue ver e mexer nas planilhas que ele mesmo criar, nunca no resto do seu Drive. Não precisa: o app funciona igual sem planilha.")
+            }
+        }
+
+        if (!cfg.google && !verScript) {
+            TextButton(onClick = { verScript = true }) { Text("Outro jeito: conectar com Apps Script") }
+        }
+        if (!cfg.google && verScript && cfg.conectada) {
+            SectionCard("Planilha conectada (Apps Script)") {
+                Status(cfg, enviando)
                 Spacer(Modifier.height(6.dp))
                 SmallNote("A planilha se atualiza sozinha alguns segundos depois de cada mudança no app. Sem internet, ela fica pendente e vai assim que der.")
                 Spacer(Modifier.height(10.dp))
                 Button(onClick = onEnviar, enabled = !enviando, modifier = Modifier.fillMaxWidth()) { Text("Atualizar agora") }
             }
-        } else {
-            SectionCard("Planilha do Google (opcional)") {
-                Text(
-                    "Conecte uma planilha em branco e o app preenche e mantém atualizadas as abas info, Despesas do Mês, " +
-                        "uma aba por cartão e Lançamentos, no estilo da sua planilha.",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(6.dp))
-                SmallNote("Não precisa: o app funciona igual sem planilha.")
-            }
         }
 
-        SectionCard(if (cfg.conectada) "Como foi conectada" else "Como conectar") {
+        if (!cfg.google && verScript) SectionCard(if (cfg.conectada) "Como foi conectada (Apps Script)" else "Conectar com Apps Script") {
             Passo("1", "Crie uma planilha em branco no Google Planilhas (é mais fácil no computador).")
             Passo("2", "Nela, abra Extensões → Apps Script, apague o que estiver escrito e cole o script do app.")
             OutlinedButton(
@@ -123,14 +169,14 @@ fun PlanilhaScreen(
                 url, { url = it.trim() }, label = { Text("URL do Apps Script (/exec)") }, singleLine = true,
                 placeholder = { Text("https://script.google.com/macros/s/…/exec") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                isError = url.isNotBlank() && !PlanilhaConfig(url = url).conectada,
-                supportingText = if (url.isNotBlank() && !PlanilhaConfig(url = url).conectada) ({ Text("A URL precisa começar com https://script.google.com/ e terminar em /exec") }) else null,
+                isError = url.isNotBlank() && !PlanilhaConfig(url = url).scriptValido,
+                supportingText = if (url.isNotBlank() && !PlanilhaConfig(url = url).scriptValido) ({ Text("A URL precisa começar com https://script.google.com/ e terminar em /exec") }) else null,
                 modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
             )
             Spacer(Modifier.height(6.dp))
             Button(
                 onClick = { onUrl(url); onTestar() },
-                enabled = PlanilhaConfig(url = url).conectada && !enviando,
+                enabled = PlanilhaConfig(url = url).scriptValido && !enviando,
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(if (cfg.conectada && url == cfg.url) "Testar e atualizar" else "Conectar") }
             Spacer(Modifier.height(6.dp))
@@ -154,5 +200,27 @@ private fun Passo(n: String, texto: String) {
     Row(Modifier.padding(vertical = 4.dp)) {
         Text("$n.", Modifier.padding(end = 8.dp), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
         Text(texto, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun Status(cfg: PlanilhaConfig, enviando: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (enviando) {
+            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.size(8.dp))
+            Text("Atualizando a planilha…", style = MaterialTheme.typography.bodyMedium)
+        } else {
+            val txt = when {
+                cfg.erro.isNotBlank() -> "Não atualizou: ${cfg.erro}"
+                cfg.pendente -> "Mudanças esperando para enviar…"
+                cfg.ultimoEnvio.isNotBlank() -> "Atualizada em ${cfg.ultimoEnvio}"
+                else -> "Ainda não enviada"
+            }
+            Text(
+                txt, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
+                color = if (cfg.erro.isNotBlank()) ExpenseColor else if (cfg.pendente) MaterialTheme.colorScheme.onSurface else IncomeColor,
+            )
+        }
     }
 }

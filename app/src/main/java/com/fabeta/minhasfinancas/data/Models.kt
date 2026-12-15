@@ -241,6 +241,8 @@ object Json {
             put("planilha", JSONObject().apply {
                 put("url", d.planilha.url); put("token", d.planilha.token); put("ultimoEnvio", d.planilha.ultimoEnvio)
                 put("erro", d.planilha.erro); put("pendente", d.planilha.pendente)
+                put("modo", d.planilha.modo); put("planilhaId", d.planilha.planilhaId); put("planilhaUrl", d.planilha.planilhaUrl)
+                put("abasGoogle", JSONArray(d.planilha.abasGoogle))
             })
             put("lancamentos", JSONArray().apply {
                 d.lancamentos.forEach { l ->
@@ -331,6 +333,8 @@ object Json {
         val pl = o.optJSONObject("planilha")
         val planilha = if (pl == null) PlanilhaConfig() else PlanilhaConfig(
             pl.optString("url"), pl.optString("token"), pl.optString("ultimoEnvio"), pl.optString("erro"), pl.optBoolean("pendente"),
+            pl.optString("modo"), pl.optString("planilhaId"), pl.optString("planilhaUrl"),
+            pl.optJSONArray("abasGoogle")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
         )
         return AppData(perfil, contas, lanc, o.optBoolean("configurado", contas.isNotEmpty() || lanc.isNotEmpty()), cartoes, planilha)
     }

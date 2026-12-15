@@ -208,6 +208,7 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
                         cfg = st.data.planilha, enviando = st.enviando,
                         onGarantirToken = vm::garantirToken, onUrl = vm::setPlanilhaUrl, onTestar = vm::testarPlanilha,
                         onEnviar = vm::enviarAgora, onDesconectar = vm::desconectarPlanilha, onAviso = vm::aviso,
+                        onGoogleToken = vm::googleAutorizado, onGoogleErro = vm::erroGoogle, onDesconectarGoogle = vm::desconectarGoogle,
                     )
                 }
                 Tab.SETTINGS -> AjustesScreen(st, vm::exportar, vm::importar, vm::apagarTudo)

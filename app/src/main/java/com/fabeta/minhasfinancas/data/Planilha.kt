@@ -427,11 +427,17 @@ object Planilha {
 
 /** Configuração da planilha (opcional). */
 data class PlanilhaConfig(
-    val url: String = "", // URL /exec do Apps Script
+    val url: String = "", // URL /exec do Apps Script (jeito alternativo)
     val token: String = "",
     val ultimoEnvio: String = "",
     val erro: String = "",
     val pendente: Boolean = false,
+    val modo: String = "", // "google" = Conectar com o Google; "" = Apps Script
+    val planilhaId: String = "",
+    val planilhaUrl: String = "",
+    val abasGoogle: List<String> = emptyList(), // abas que o app criou na planilha do Google
 ) {
-    val conectada: Boolean get() = url.trim().startsWith("https://script.google.com/") && url.trim().contains("/exec")
+    val scriptValido: Boolean get() = url.trim().startsWith("https://script.google.com/") && url.trim().contains("/exec")
+    val google: Boolean get() = modo == "google" && planilhaId.isNotBlank()
+    val conectada: Boolean get() = google || (modo != "google" && scriptValido)
 }
