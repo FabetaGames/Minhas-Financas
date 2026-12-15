@@ -27,16 +27,27 @@ Os testes em `app/src/test` conferem esses cálculos a cada compilação.
 
 ## Planilha do Google (opcional)
 
-Na aba **Info → Planilha**, o app pode preencher e manter atualizada uma planilha sua, com as abas
-**info**, **Despesas do Mês** (um bloco por salário, com Despesas, Parcelas, Valor, Próx Mês, Próx 2 Mês, Total e Sobra / Falta),
-**uma aba por cartão ou grupo** (Compra, Prox. Parcela, Parcelas, Valor, Próx Mês, Restante) e **Lançamentos**.
+Na aba **Info → Planilha**, toque em **Conectar com o Google** e escolha a conta. O app cria a planilha
+**Minhas Finanças** no seu Drive e a atualiza sozinho alguns segundos depois de cada mudança, com as abas
+**info**, **Despesas do Mês** (um bloco por salário: Despesas, Parcelas, Valor, Próx Mês, Próx 2 Mês, Total, Sobra / Falta),
+**uma aba por cartão ou grupo** e **Lançamentos**. O app pede só a permissão `drive.file`: enxerga apenas as planilhas que ele criou.
 
-1. Crie uma planilha em branco e abra **Extensões → Apps Script**.
-2. No app, toque em **Copiar script** (ele já vem com a sua senha) e cole no editor. O mesmo script está em `apps-script/Planilha.gs`.
-3. **Implantar → Nova implantação → App da Web**, executar como *Eu*, acesso *Qualquer pessoa*. Autorize.
-4. Cole a URL `/exec` no app e toque em **Conectar**.
+### Configuração do Google Cloud (uma vez, feita pelo dono do app)
 
-Depois disso, a planilha se atualiza sozinha alguns segundos depois de cada mudança no app. O script só consegue mexer na planilha onde foi colado (`@OnlyCurrentDoc`) e só aceita dados com a senha. Abas criadas à mão não são alteradas.
+1. Em [console.cloud.google.com](https://console.cloud.google.com), crie um projeto (ex.: "Minhas Financas").
+2. **APIs e serviços → Biblioteca**: ative a **Google Sheets API**.
+3. **Google Auth Platform → Começar**: nome do app "Minhas Finanças", seu e-mail de suporte, público **Externo**, seu e-mail de contato. Concorde e crie.
+4. **Google Auth Platform → Acesso a dados → Adicionar escopos**: marque `.../auth/drive.file` e salve.
+5. **Google Auth Platform → Clientes → Criar cliente**: tipo **Android**, pacote `com.fabeta.minhasfinancas`,
+   SHA-1 `94:E4:FA:D6:54:EE:25:56:2A:4B:B1:89:0C:10:68:EF:2A:05:9B:52`.
+6. **Google Auth Platform → Público → Publicar app** (sai do modo de teste, para qualquer conta Google conseguir conectar).
+
+As mudanças podem levar de 5 minutos a algumas horas para valer. Se trocar a chave de assinatura do APK, atualize o SHA-1 no passo 5.
+
+### Alternativa: Apps Script
+
+Em **Info → Planilha → Outro jeito**, o app copia um script (`apps-script/Planilha.gs`) para colar em
+**Extensões → Apps Script** de uma planilha em branco e implantar como **App da Web**.
 
 ## Como o APK é gerado
 
