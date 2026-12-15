@@ -51,6 +51,8 @@ import androidx.compose.ui.unit.dp
 import com.fabeta.minhasfinancas.data.Bloco
 import com.fabeta.minhasfinancas.data.Conta
 import com.fabeta.minhasfinancas.data.ItemBloco
+import com.fabeta.minhasfinancas.data.Kind
+import com.fabeta.minhasfinancas.data.Lancamento
 import com.fabeta.minhasfinancas.data.Plano
 import com.fabeta.minhasfinancas.data.TipoConta
 import com.fabeta.minhasfinancas.ui.UiState
@@ -84,6 +86,7 @@ fun ResumoScreen(
     onPeriod: (Int) -> Unit,
     onTogglePago: (Conta, YearMonth) -> Unit,
     onEditConta: (Conta) -> Unit,
+    onEditLancamento: (Lancamento) -> Unit,
     onAbrirInfo: () -> Unit,
 ) {
     val d = st.data
@@ -114,6 +117,12 @@ fun ResumoScreen(
     val parcelados = remember(ativas) {
         ativas.filter { it.tipo == TipoConta.PARCELADA }
             .sortedWith(compareBy({ it.parcelas - (it.parcelaEm(ym) ?: 0) }, { it.nome.lowercase() }))
+    }
+    val parcLanc = remember(d, ym, idx) {
+        d.lancamentos.filter {
+            it.parcelado && it.kind == Kind.EXPENSE && YearMonth.from(it.quando) == ym &&
+                (idx == null || Plano.blocoAtual(blocos, it.quando.dayOfMonth) == idx)
+        }.sortedWith(compareBy({ it.parcelas - it.parcela }, { it.titulo.lowercase() }))
     }
     val recorrentes = remember(ativas) { ativas.filter { it.tipo == TipoConta.FIXA }.sortedByDescending { it.valor } }
 
@@ -186,7 +195,7 @@ fun ResumoScreen(
             }
         }
 
-        shown.forEach { b -> item { BlockCard(b, ym, onIcon, onTogglePago, onEditConta) } }
+        shown.forEach { b -> item { BlockCard(b, ym, onIcon, onTogglePago, onEditConta, onEditLancamento) } }
 
         if (slices.isNotEmpty()) {
             item {
@@ -218,12 +227,16 @@ fun ResumoScreen(
             }
         }
 
-        if (parcelados.isNotEmpty()) {
+        if (parcelados.isNotEmpty() || parcLanc.isNotEmpty()) {
             item {
-                SectionCard("Parcelamentos • " + brl(parcelados.sumOf { it.valor }) + "/mês") {
+                SectionCard("Parcelamentos • " + brl(parcelados.sumOf { it.valor } + parcLanc.sumOf { it.valor }) + "/mês") {
                     parcelados.forEachIndexed { i, c ->
                         if (i > 0) HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
                         InstallmentRow(c, ym, onIcon, onEditConta)
+                    }
+                    parcLanc.forEachIndexed { i, l ->
+                        if (i > 0 || parcelados.isNotEmpty()) HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        ParcelaLancRow(l, onIcon, onEditLancamento)
                     }
                 }
             }
@@ -308,6 +321,7 @@ private fun BlockCard(
     onIcon: (String) -> Unit,
     onTogglePago: (Conta, YearMonth) -> Unit,
     onEditConta: (Conta) -> Unit,
+    onEditLancamento: (Lancamento) -> Unit,
 ) {
     SectionCard(block.titulo) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -333,7 +347,7 @@ private fun BlockCard(
         }
         block.itens.forEachIndexed { i, item ->
             if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            ItemRow(item, ym, onIcon, onTogglePago, onEditConta)
+            ItemRow(item, ym, onIcon, onTogglePago, onEditConta, onEditLancamento)
         }
     }
 }
@@ -345,11 +359,19 @@ private fun ItemRow(
     onIcon: (String) -> Unit,
     onTogglePago: (Conta, YearMonth) -> Unit,
     onEditConta: (Conta) -> Unit,
+    onEditLancamento: (Lancamento) -> Unit,
 ) {
     val conta = item.conta
+    val lanc = item.lancamento
     Row(
         Modifier.fillMaxWidth()
-            .let { if (conta != null) it.clickable { onEditConta(conta) } else it }
+            .let {
+                when {
+                    conta != null -> it.clickable { onEditConta(conta) }
+                    lanc != null -> it.clickable { onEditLancamento(lanc) }
+                    else -> it
+                }
+            }
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -411,3 +433,28 @@ private fun InstallmentRow(c: Conta, ym: YearMonth, onIcon: (String) -> Unit, on
     }
 }
 
+
+@Composable
+private fun ParcelaLancRow(l: Lancamento, onIcon: (String) -> Unit, onEdit: (Lancamento) -> Unit) {
+    val left = l.parcelas - l.parcela
+    Column(Modifier.clickable { onEdit(l) }) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            CategoryBadge(l.titulo, categoryColor(l.titulo)) { onIcon(l.titulo) }
+            Column(Modifier.weight(1f)) {
+                Text(l.titulo, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    listOf(l.conta, "vence dia %02d".format(l.quando.dayOfMonth)).filter { it.isNotBlank() }.joinToString(" • "),
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(brl(l.valor) + "/mês", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        }
+        Spacer(Modifier.height(6.dp))
+        ProgressLine(l.parcela.toFloat() / l.parcelas, MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.height(4.dp))
+        val end = YearMonth.from(l.quando).plusMonths(left.toLong())
+        val txt = if (left == 0) "Parcela ${l.parcela} de ${l.parcelas} • última parcela"
+        else "Parcela ${l.parcela} de ${l.parcelas} • faltam $left • termina em ${monthShort(end)}/${end.year % 100}"
+        Text(txt, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}

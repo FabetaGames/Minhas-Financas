@@ -120,8 +120,9 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
             inicial = l, novo = novo,
             sugestoesConta = (d.lancamentos.map { it.conta } + d.contas.map { it.origem })
                 .filter { it.isNotBlank() }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key },
-            onSave = { vm.salvarLancamento(it); editLanc = null },
+            onSave = { vm.salvarLancamentos(it); editLanc = null },
             onDelete = { vm.excluirLancamento(l.id); editLanc = null },
+            onDeleteGrupo = { vm.excluirGrupo(l.grupo); editLanc = null },
             onDismiss = { editLanc = null },
         )
     }
@@ -174,6 +175,7 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
                     onPeriod = vm::selectPeriod,
                     onTogglePago = vm::alternarPago,
                     onEditConta = { editConta = it to false },
+                    onEditLancamento = { editLanc = it to false },
                     onAbrirInfo = { tabName = Tab.INFO.name; infoSub = 0 },
                 )
                 Tab.LEDGER -> LancamentosScreen(st, onCategoryFilter = vm::setCategoryFilter, onEdit = { editLanc = it to false })

@@ -47,6 +47,8 @@ data class PerfilClt(
     val adiantamento: Boolean = false,
     val diaAdiantamento: Int = 20,
     val pctAdiantamento: Double = 40.0,
+    val adiantamentoPorValor: Boolean = false, // true = valor fixo em reais
+    val valorAdiantamento: Double = 0.0,
 )
 
 data class PerfilAutonomo(
@@ -115,7 +117,14 @@ data class Lancamento(
     val conta: String = "",
     val valor: Double = 0.0,
     val kind: Kind = Kind.EXPENSE,
+    val vencimento: LocalDate? = null, // quando vence (conta para o mês e a quinzena); null = na data
+    val parcela: Int = 1,
+    val parcelas: Int = 1,
+    val grupo: String = "", // mesmo valor em todas as parcelas de uma compra
 ) {
+    /** Data que vale para o planejamento: o vencimento, ou a data do lançamento. */
+    val quando: LocalDate get() = vencimento ?: data
+    val parcelado: Boolean get() = parcelas > 1
     val titulo: String get() = descricao.ifBlank { categoria.ifBlank { if (kind == Kind.INCOME) "Receita" else "Despesa" } }
 }
 
@@ -155,6 +164,7 @@ object Json {
                     put("outrosDescontos", itens(c.outrosDescontos)); put("diaPagamento", c.diaPagamento)
                     put("adiantamento", c.adiantamento); put("diaAdiantamento", c.diaAdiantamento)
                     put("pctAdiantamento", c.pctAdiantamento)
+                    put("adiantamentoPorValor", c.adiantamentoPorValor); put("valorAdiantamento", c.valorAdiantamento)
                 })
                 put("autonomo", JSONObject().apply {
                     put("valor", a.valor); put("frequencia", a.frequencia.name); put("diasPorSemana", a.diasPorSemana)
@@ -177,6 +187,8 @@ object Json {
                     put(JSONObject().apply {
                         put("id", l.id); put("data", l.data.toString()); put("descricao", l.descricao)
                         put("categoria", l.categoria); put("conta", l.conta); put("valor", l.valor); put("kind", l.kind.name)
+                        l.vencimento?.let { put("vencimento", it.toString()) }
+                        put("parcela", l.parcela); put("parcelas", l.parcelas); put("grupo", l.grupo)
                     })
                 }
             })
@@ -202,6 +214,7 @@ object Json {
                 diaPagamento = c.optInt("diaPagamento", dc.diaPagamento), adiantamento = c.optBoolean("adiantamento"),
                 diaAdiantamento = c.optInt("diaAdiantamento", dc.diaAdiantamento),
                 pctAdiantamento = c.d("pctAdiantamento", dc.pctAdiantamento),
+                adiantamentoPorValor = c.optBoolean("adiantamentoPorValor"), valorAdiantamento = c.d("valorAdiantamento"),
             ),
             autonomo = PerfilAutonomo(
                 valor = a.d("valor"), frequencia = a.e("frequencia", da.frequencia),
@@ -235,10 +248,41 @@ object Json {
                         id = l.optString("id").ifBlank { novoId() }, data = LocalDate.parse(l.optString("data")),
                         descricao = l.optString("descricao"), categoria = l.optString("categoria"),
                         conta = l.optString("conta"), valor = l.d("valor"), kind = l.e("kind", Kind.EXPENSE),
+                        vencimento = l.optString("vencimento").takeIf { it.isNotBlank() }?.let { LocalDate.parse(it) },
+                        parcela = l.optInt("parcela", 1), parcelas = l.optInt("parcelas", 1).coerceAtLeast(1),
+                        grupo = l.optString("grupo"),
                     )
                 }.getOrNull()
             }
         } ?: emptyList()
         return AppData(perfil, contas, lanc, o.optBoolean("configurado", contas.isNotEmpty() || lanc.isNotEmpty()))
+    }
+}
+
+/**
+ * Gera as parcelas de uma compra. `total` = valor da compra (dividido entre as parcelas) ou null
+ * quando `base.valor` já é o valor de cada parcela. Com `diaVencimento`, a 1ª parcela vence nesse dia
+ * no mês da compra (ou no mês seguinte, se o dia já passou) e as outras nos meses seguintes.
+ */
+fun gerarParcelas(base: Lancamento, n: Int, total: Double?, diaVencimento: Int?): List<Lancamento> {
+    val qtd = n.coerceAtLeast(1)
+    val porParcela = if (total != null) Math.floor(total / qtd * 100) / 100 else base.valor
+    val ultima = if (total != null) Math.round((total - porParcela * (qtd - 1)) * 100) / 100.0 else base.valor
+    val grupo = if (qtd > 1) novoId() else ""
+    val primeiro: YearMonth? = diaVencimento?.let {
+        val ym = YearMonth.from(base.data)
+        if (it >= base.data.dayOfMonth) ym else ym.plusMonths(1)
+    }
+    return (0 until qtd).map { k ->
+        val venc = when {
+            primeiro != null -> primeiro.plusMonths(k.toLong()).let { ym -> ym.atDay(diaVencimento!!.coerceAtMost(ym.lengthOfMonth())) }
+            qtd > 1 -> base.data.plusMonths(k.toLong())
+            else -> null
+        }
+        base.copy(
+            id = if (k == 0 && qtd == 1) base.id else novoId(),
+            valor = if (k == qtd - 1) ultima else porParcela,
+            vencimento = venc, parcela = k + 1, parcelas = qtd, grupo = grupo,
+        )
     }
 }

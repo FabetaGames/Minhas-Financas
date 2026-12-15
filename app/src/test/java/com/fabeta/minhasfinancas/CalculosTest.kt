@@ -13,6 +13,7 @@ import com.fabeta.minhasfinancas.data.Plano
 import com.fabeta.minhasfinancas.data.Salario
 import com.fabeta.minhasfinancas.data.TipoConta
 import com.fabeta.minhasfinancas.data.TipoTrabalho
+import com.fabeta.minhasfinancas.data.gerarParcelas
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -94,5 +95,51 @@ class CalculosTest {
         assertEquals(1100.0, b[0].total, e) // aluguel + mercado do dia 3
         assertEquals(450.0, b[1].total, e) // NuBank + mercado do dia 20
         assertEquals(1200.0 + 300.0, b[1].entrada, e) // adiantamento 40% + receita do dia 21
+    }
+
+    @Test fun valePorValorFixo() {
+        val c = PerfilClt(bruto = 3000.0, diaPagamento = 5, adiantamento = true, diaAdiantamento = 20, adiantamentoPorValor = true, valorAdiantamento = 1000.0)
+        val pags = Pagamentos.doMes(Perfil(clt = c), YearMonth.of(2026, 12))
+        assertEquals(listOf(5, 20), pags.map { it.dia })
+        assertEquals(1000.0, pags[1].valor, e)
+        assertEquals(Salario.clt(c).liquido - 1000.0, pags[0].valor, e)
+    }
+
+    @Test fun parcelamentoComVencimento() {
+        // Compra de R$ 1.000 em 3x no dia 20/12, vencimento dia 10: a 1ª vence em 10/01 (o dia 10 de dezembro já passou).
+        val base = Lancamento(data = LocalDate.of(2026, 12, 20), descricao = "Geladeira", valor = 1000.0)
+        val p = gerarParcelas(base, 3, total = 1000.0, diaVencimento = 10)
+        assertEquals(3, p.size)
+        assertEquals(listOf(LocalDate.of(2027, 1, 10), LocalDate.of(2027, 2, 10), LocalDate.of(2027, 3, 10)), p.map { it.quando })
+        assertEquals(333.33, p[0].valor, e)
+        assertEquals(333.34, p[2].valor, e)
+        assertEquals(1000.0, p.sumOf { it.valor }, e)
+        assertEquals(1, p.map { it.grupo }.toSet().size)
+        assertEquals(listOf(1, 2, 3), p.map { it.parcela })
+    }
+
+    @Test fun parcelaPorValorEVencimentoNoMesmoMes() {
+        val base = Lancamento(data = LocalDate.of(2026, 12, 3), valor = 150.0)
+        val p = gerarParcelas(base, 4, total = null, diaVencimento = 31)
+        assertEquals(LocalDate.of(2026, 12, 31), p[0].quando)
+        assertEquals(LocalDate.of(2027, 2, 28), p[2].quando) // fevereiro não tem dia 31
+        p.forEach { assertEquals(150.0, it.valor, e) }
+        // Sem parcelar e sem vencimento: um lançamento só, na data da compra
+        val um = gerarParcelas(base, 1, null, null)
+        assertEquals(1, um.size)
+        assertNull(um[0].vencimento)
+    }
+
+    @Test fun vencimentoDefineQuinzena() {
+        val ym = YearMonth.of(2027, 1)
+        val compra = gerarParcelas(Lancamento(data = LocalDate.of(2026, 12, 20), descricao = "TV", valor = 600.0), 2, 600.0, 18)
+        val d = AppData(
+            perfil = Perfil(clt = PerfilClt(bruto = 3000.0, diaPagamento = 1, adiantamento = true, diaAdiantamento = 15)),
+            lancamentos = compra, configurado = true,
+        )
+        val b = Plano.blocos(d, ym)
+        assertEquals(0.0, b[0].total, e)
+        assertEquals(300.0, b[1].total, e) // vence dia 18: pago com o adiantamento do dia 15
+        assertEquals("Parcela 2 de 2 • vence dia 18", b[1].itens[0].detalhe)
     }
 }

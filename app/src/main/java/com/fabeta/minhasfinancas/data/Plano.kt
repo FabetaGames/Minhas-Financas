@@ -7,6 +7,7 @@ data class ItemBloco(
     val nome: String,
     val valor: Double,
     val conta: Conta? = null, // null = linha automática (gastos lançados, INSS do autônomo...)
+    val lancamento: Lancamento? = null, // lançamento com vencimento ou parcelado
     val detalhe: String = "",
     val pago: Boolean = false,
 )
@@ -50,11 +51,22 @@ object Plano {
             if (r.custos > 0) itens[0] += ItemBloco("Custos do trabalho", r.custos, detalhe = "Automático (Ajustes)")
         }
 
-        // Lançamentos do dia a dia: entram no pagamento que cobre a data.
-        val doMes = d.lancamentos.filter { YearMonth.from(it.data) == ym }
-        doMes.groupBy { Pagamentos.indicePorDia(pags, it.data.dayOfMonth) }.forEach { (i, lista) ->
+        // Lançamentos: entram no pagamento que cobre o vencimento (ou a data).
+        // Parcelados e com vencimento aparecem um a um; os outros, somados por categoria.
+        val doMes = d.lancamentos.filter { YearMonth.from(it.quando) == ym }
+        doMes.groupBy { Pagamentos.indicePorDia(pags, it.quando.dayOfMonth) }.forEach { (i, lista) ->
             lista.filter { it.kind == Kind.INCOME }.forEach { extras[i] += it.valor }
-            lista.filter { it.kind == Kind.EXPENSE }
+            lista.filter { it.kind == Kind.EXPENSE && (it.parcelado || it.vencimento != null) }
+                .sortedBy { it.quando }
+                .forEach { l ->
+                    val det = listOfNotNull(
+                        if (l.parcelado) "Parcela ${l.parcela} de ${l.parcelas}" else null,
+                        "vence dia %02d".format(l.quando.dayOfMonth),
+                        l.conta.ifBlank { null },
+                    ).joinToString(" • ")
+                    itens[i] += ItemBloco(l.titulo, l.valor, detalhe = det, lancamento = l)
+                }
+            lista.filter { it.kind == Kind.EXPENSE && !it.parcelado && it.vencimento == null }
                 .groupBy { it.categoria.ifBlank { "Sem categoria" } }
                 .toList().sortedByDescending { (_, l) -> l.sumOf { it.valor } }
                 .forEach { (cat, l) ->
@@ -78,7 +90,7 @@ object Plano {
     /** Para onde vai o dinheiro: contas (pela categoria, ou pelo nome) e gastos lançados. */
     fun fatias(blocos: List<Bloco>): List<Pair<String, Double>> =
         blocos.flatMap { it.itens }
-            .groupBy { it.conta?.categoria?.ifBlank { null } ?: it.nome }
+            .groupBy { it.conta?.categoria?.ifBlank { null } ?: it.lancamento?.categoria?.ifBlank { null } ?: it.nome }
             .map { (k, v) -> k to v.sumOf { it.valor } }
             .filter { it.second > 0 }
             .sortedByDescending { it.second }

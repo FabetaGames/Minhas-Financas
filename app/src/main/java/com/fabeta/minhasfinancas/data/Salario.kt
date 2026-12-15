@@ -149,7 +149,7 @@ object Pagamentos {
                 val c = p.clt
                 val liquido = Salario.clt(c).liquido
                 if (c.adiantamento) {
-                    val adiant = c.bruto * c.pctAdiantamento / 100.0
+                    val adiant = if (c.adiantamentoPorValor) c.valorAdiantamento else c.bruto * c.pctAdiantamento / 100.0
                     listOf(
                         Pagamento("Salário dia %02d".format(dia(c.diaPagamento)), dia(c.diaPagamento), liquido - adiant),
                         Pagamento("Adiantamento dia %02d".format(dia(c.diaAdiantamento)), dia(c.diaAdiantamento), adiant),

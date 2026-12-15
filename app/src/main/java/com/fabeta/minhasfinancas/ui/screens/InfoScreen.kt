@@ -172,10 +172,20 @@ private fun CltForm(c: PerfilClt, on: (PerfilClt) -> Unit) {
         DayField("Dia do salário", c.diaPagamento, { on(c.copy(diaPagamento = it)) })
         SwitchRow("Recebo adiantamento (vale)", c.adiantamento, { on(c.copy(adiantamento = it)) }, "Divide o mês em duas quinzenas")
         if (c.adiantamento) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DayField("Dia do adiantamento", c.diaAdiantamento, { on(c.copy(diaAdiantamento = it)) }, Modifier.weight(1f))
-                NumberField("Do salário bruto", c.pctAdiantamento, { on(c.copy(pctAdiantamento = it)) }, Modifier.weight(1f), "%")
+            DayField("Dia do adiantamento", c.diaAdiantamento, { on(c.copy(diaAdiantamento = it)) })
+            Spacer(Modifier.height(8.dp))
+            Text("Valor do adiantamento", style = MaterialTheme.typography.labelMedium)
+            Spacer(Modifier.height(4.dp))
+            ChoiceChips(listOf(false, true), c.adiantamentoPorValor, { if (it) "Valor fixo (R$)" else "Porcentagem (%)" }) {
+                on(c.copy(adiantamentoPorValor = it))
             }
+            if (c.adiantamentoPorValor) {
+                MoneyField("Valor do adiantamento", c.valorAdiantamento, { on(c.copy(valorAdiantamento = it)) })
+            } else {
+                NumberField("Porcentagem do salário bruto", c.pctAdiantamento, { on(c.copy(pctAdiantamento = it)) }, suffix = "%")
+                if (c.bruto > 0) SmallNote("= " + brl(c.bruto * c.pctAdiantamento / 100.0))
+            }
+            SmallNote("O resto do líquido cai no dia do salário.")
         }
     }
 }

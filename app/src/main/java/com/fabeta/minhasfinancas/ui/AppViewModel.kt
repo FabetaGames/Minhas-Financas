@@ -69,6 +69,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun excluirLancamento(id: String) = edit { d -> d.copy(lancamentos = d.lancamentos.filterNot { it.id == id }) }
 
+    /** Salva uma compra parcelada: todas as parcelas de uma vez. */
+    fun salvarLancamentos(lista: List<Lancamento>) = edit { d ->
+        val ids = lista.map { it.id }.toSet()
+        d.copy(lancamentos = d.lancamentos.filterNot { it.id in ids } + lista)
+    }
+
+    fun excluirGrupo(grupo: String) = edit { d -> d.copy(lancamentos = d.lancamentos.filterNot { it.grupo == grupo }) }
+
     fun selectPeriod(p: Int) = _state.update { it.copy(period = p) }
     fun setCategoryFilter(cat: String?) = _state.update { it.copy(categoryFilter = cat) }
     fun dismissMessage() = _state.update { it.copy(message = null) }

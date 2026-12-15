@@ -58,6 +58,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.fabeta.minhasfinancas.data.Kind
 import com.fabeta.minhasfinancas.data.Lancamento
+import com.fabeta.minhasfinancas.data.gerarParcelas
+import com.fabeta.minhasfinancas.ui.components.ChoiceChips
+import com.fabeta.minhasfinancas.ui.components.DayField
+import com.fabeta.minhasfinancas.ui.components.NumberField
+import com.fabeta.minhasfinancas.ui.components.SmallNote
+import com.fabeta.minhasfinancas.ui.components.SwitchRow
 import com.fabeta.minhasfinancas.ui.UiState
 import com.fabeta.minhasfinancas.ui.brl
 import com.fabeta.minhasfinancas.ui.components.CategoryBadge
@@ -98,15 +104,15 @@ fun LancamentosScreen(
     val list = remember(all, query, kindFilter, onlyMonth, month, cat) {
         val q = norm(query)
         all.filter { t ->
-            (!onlyMonth || YearMonth.from(t.data) == month) &&
+            (!onlyMonth || YearMonth.from(t.quando) == month) &&
                 (kindFilter == 0 || (kindFilter == 1 && t.kind == Kind.INCOME) || (kindFilter == 2 && t.kind == Kind.EXPENSE)) &&
                 (cat == null || t.categoria == cat) &&
                 (q.isEmpty() || norm(t.descricao + " " + t.categoria + " " + t.conta).contains(q))
-        }.sortedWith(compareByDescending<Lancamento> { it.data }.thenByDescending { it.id })
+        }.sortedWith(compareByDescending<Lancamento> { it.quando }.thenByDescending { it.id })
     }
     val income = list.filter { it.kind == Kind.INCOME }.sumOf { it.valor }
     val expense = list.filter { it.kind == Kind.EXPENSE }.sumOf { it.valor }
-    val groups = remember(list) { list.groupBy { it.data } }
+    val groups = remember(list) { list.groupBy { it.quando } }
 
     Column(Modifier.fillMaxSize()) {
         OutlinedTextField(
@@ -194,7 +200,13 @@ private fun TransactionRow(t: Lancamento, onClick: () -> Unit) {
         CategoryBadge(c, categoryColor(c))
         Column(Modifier.weight(1f)) {
             Text(t.titulo, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
-            val sub = listOf(t.categoria, t.conta).filter { it.isNotBlank() && it != t.titulo }.joinToString(" • ")
+            val sub = (
+                listOf(t.categoria, t.conta).filter { it.isNotBlank() && it != t.titulo } +
+                    listOfNotNull(
+                        if (t.parcelado) "Parcela ${t.parcela}/${t.parcelas}" else null,
+                        if (t.vencimento != null && t.vencimento != t.data) "compra em ${dataCurta(t.data)}" else null,
+                    )
+                ).joinToString(" • ")
             if (sub.isNotEmpty()) {
                 Text(
                     sub, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -211,41 +223,63 @@ private fun TransactionRow(t: Lancamento, onClick: () -> Unit) {
     }
 }
 
-/** Janela para criar ou editar um lançamento. */
+/** Janela para criar ou editar um lançamento, com parcelamento e dia de vencimento. */
 @Composable
 fun LancamentoDialog(
     inicial: Lancamento,
     novo: Boolean,
     sugestoesConta: List<String>,
-    onSave: (Lancamento) -> Unit,
+    onSave: (List<Lancamento>) -> Unit,
     onDelete: () -> Unit,
+    onDeleteGrupo: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     var l by remember { mutableStateOf(inicial) }
-    var pickDate by remember { mutableStateOf(false) }
-    var confirmDelete by remember { mutableStateOf(false) }
+    var pickDate by remember { mutableStateOf<Int?>(null) } // 0 = data, 1 = vencimento
+    var confirmDelete by remember { mutableStateOf(0) } // 1 = esta, 2 = todas
+    // Só para novos lançamentos:
+    var parcelar by remember { mutableStateOf(false) }
+    var nParcelas by remember { mutableIntStateOf(2) }
+    var valorTotal by remember { mutableStateOf(true) }
+    var temVencimento by remember { mutableStateOf(false) }
+    var diaVenc by remember { mutableIntStateOf(10) }
 
-    if (pickDate) {
-        val state = rememberDatePickerState(
-            initialSelectedDateMillis = l.data.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
-        )
+    pickDate?.let { alvo ->
+        val atual = if (alvo == 1) l.quando else l.data
+        val state = rememberDatePickerState(initialSelectedDateMillis = atual.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
         DatePickerDialog(
-            onDismissRequest = { pickDate = false },
+            onDismissRequest = { pickDate = null },
             confirmButton = {
                 TextButton(onClick = {
                     state.selectedDateMillis?.let {
-                        l = l.copy(data = Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate())
+                        val d = Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()
+                        l = if (alvo == 1) l.copy(vencimento = d) else l.copy(data = d)
                     }
-                    pickDate = false
+                    pickDate = null
                 }) { Text("OK") }
             },
-            dismissButton = { TextButton(onClick = { pickDate = false }) { Text("Cancelar") } },
+            dismissButton = { TextButton(onClick = { pickDate = null }) { Text("Cancelar") } },
         ) { DatePicker(state) }
     }
 
+    val despesa = l.kind == Kind.EXPENSE
+    val gerar: () -> List<Lancamento> = {
+        val base = l.copy(descricao = l.descricao.trim(), categoria = l.categoria.trim(), conta = l.conta.trim())
+        if (!novo) listOf(base)
+        else {
+            val n = if (despesa && parcelar) nParcelas.coerceIn(2, 120) else 1
+            gerarParcelas(
+                base.copy(vencimento = null), n,
+                total = if (n > 1 && valorTotal) base.valor else null,
+                diaVencimento = if (despesa && temVencimento) diaVenc else null,
+            )
+        }
+    }
+    val previa = if (novo && l.valor > 0) gerar() else emptyList()
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (novo) "Novo lançamento" else "Editar lançamento") },
+        title = { Text(if (novo) "Novo lançamento" else if (l.parcelado) "Parcela ${l.parcela} de ${l.parcelas}" else "Editar lançamento") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -258,12 +292,55 @@ fun LancamentoDialog(
                         shape = SegmentedButtonDefaults.itemShape(1, 2), label = { Text("Receita") },
                     )
                 }
-                MoneyField("Valor", l.valor, { l = l.copy(valor = it) })
+                MoneyField(
+                    if (novo && despesa && parcelar) (if (valorTotal) "Valor total da compra" else "Valor de cada parcela")
+                    else if (l.parcelado) "Valor desta parcela" else "Valor",
+                    l.valor, { l = l.copy(valor = it) },
+                )
                 OutlinedTextField(
                     l.descricao, { l = l.copy(descricao = it) }, label = { Text("Descrição") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 )
+                AssistChip(
+                    onClick = { pickDate = 0 },
+                    label = { Text((if (despesa) "Data da compra: " else "Data: ") + dataCurta(l.data)) },
+                    leadingIcon = { Icon(Icons.Filled.DateRange, null) },
+                )
+
+                if (novo && despesa) {
+                    SwitchRow("Parcelado", parcelar, { parcelar = it })
+                    if (parcelar) {
+                        NumberField("Número de parcelas", nParcelas.toDouble(), { nParcelas = it.toInt().coerceIn(1, 120) }, suffix = "x")
+                        ChoiceChips(listOf(true, false), valorTotal, { if (it) "Informei o total" else "Informei a parcela" }) { valorTotal = it }
+                    }
+                    SwitchRow("Tem dia de vencimento", temVencimento, { temVencimento = it }, "Ex.: fatura do cartão, boleto")
+                    if (temVencimento) {
+                        DayField("Dia do vencimento", diaVenc, { diaVenc = it })
+                    }
+                    if (previa.isNotEmpty() && (parcelar || temVencimento)) {
+                        val p1 = previa.first()
+                        SmallNote(
+                            (if (previa.size > 1) "${previa.size}x de ${brl(p1.valor)}" +
+                                (if (previa.last().valor != p1.valor) " (última ${brl(previa.last().valor)})" else "") + " • "
+                            else "") +
+                                "1ª vence em ${dataCurta(p1.quando)}" +
+                                (if (previa.size > 1) " • última em ${dataCurta(previa.last().quando)}" else "")
+                        )
+                    }
+                } else if (!novo && despesa) {
+                    if (l.vencimento != null || l.parcelado) {
+                        AssistChip(
+                            onClick = { pickDate = 1 },
+                            label = { Text("Vencimento: " + dataCurta(l.quando)) },
+                            leadingIcon = { Icon(Icons.Filled.DateRange, null) },
+                        )
+                    } else {
+                        TextButton(onClick = { l = l.copy(vencimento = l.data) ; pickDate = 1 }) { Text("+ Definir vencimento") }
+                    }
+                    if (l.parcelado) SmallNote("As alterações valem só para esta parcela.")
+                }
+
                 OutlinedTextField(
                     l.categoria, { l = l.copy(categoria = it) }, label = { Text("Categoria") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
@@ -275,34 +352,39 @@ fun LancamentoDialog(
                     }
                 }
                 OutlinedTextField(
-                    l.conta, { l = l.copy(conta = it) }, label = { Text("Pago com (opcional)") }, singleLine = true,
-                    placeholder = { Text("Pix, dinheiro, NuBank…") },
+                    l.conta, { l = l.copy(conta = it) }, label = { Text(if (despesa) "Pago com (opcional)" else "Recebido em (opcional)") },
+                    singleLine = true, placeholder = { Text("Pix, dinheiro, NuBank…") },
                     modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
                 )
                 if (sugestoesConta.isNotEmpty()) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         sugestoesConta.take(6).forEach { c ->
-                            FilterChip(selected = l.conta == c, onClick = { l = l.copy(conta = c) }, label = { Text(c) })
+                            FilterChip(selected = l.conta == c, onClick = { l = l.copy(conta = if (l.conta == c) "" else c) }, label = { Text(c) })
                         }
                     }
                 }
-                AssistChip(
-                    onClick = { pickDate = true },
-                    label = { Text("Data: " + dataCurta(l.data)) },
-                    leadingIcon = { Icon(Icons.Filled.DateRange, null) },
-                )
                 if (!novo) {
                     Spacer(Modifier.height(4.dp))
-                    TextButton(onClick = { if (confirmDelete) onDelete() else confirmDelete = true }) {
-                        Text(if (confirmDelete) "Toque de novo para excluir" else "Excluir lançamento", color = ExpenseColor)
+                    TextButton(onClick = { if (confirmDelete == 1) onDelete() else confirmDelete = 1 }) {
+                        Text(
+                            if (confirmDelete == 1) "Toque de novo para excluir"
+                            else if (l.parcelado) "Excluir só esta parcela" else "Excluir lançamento",
+                            color = ExpenseColor,
+                        )
+                    }
+                    if (l.parcelado && l.grupo.isNotBlank()) {
+                        TextButton(onClick = { if (confirmDelete == 2) onDeleteGrupo() else confirmDelete = 2 }) {
+                            Text(
+                                if (confirmDelete == 2) "Toque de novo para excluir as ${l.parcelas} parcelas" else "Excluir todas as parcelas",
+                                color = ExpenseColor,
+                            )
+                        }
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(l.copy(descricao = l.descricao.trim(), categoria = l.categoria.trim(), conta = l.conta.trim())) }, enabled = l.valor > 0) {
-                Text("Salvar")
-            }
+            TextButton(onClick = { onSave(gerar()) }, enabled = l.valor > 0) { Text("Salvar") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
     )
