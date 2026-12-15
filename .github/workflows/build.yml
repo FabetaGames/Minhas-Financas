@@ -41,6 +41,13 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle testReleaseUnitTest assembleRelease --no-daemon --stacktrace
 
+      - name: Exemplo da planilha (para testar o Apps Script)
+        uses: actions/upload-artifact@v4
+        with:
+          name: planilha-exemplo
+          path: app/build/planilha-exemplo.json
+          if-no-files-found: ignore
+
       - name: Renomear APK
         run: cp app/build/outputs/apk/release/app-release.apk MinhasFinancas-${{ github.run_number }}.apk
 

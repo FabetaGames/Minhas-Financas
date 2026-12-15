@@ -88,13 +88,14 @@ fun InfoScreen(
     onSub: (Int) -> Unit,
     onPerfil: (Perfil) -> Unit,
     onEditConta: (Conta) -> Unit,
+    planilha: @Composable () -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-            listOf("Minha renda", "Contas e cartões").forEachIndexed { i, s ->
+            listOf("Renda", "Contas", "Planilha").forEachIndexed { i, s ->
                 SegmentedButton(
                     selected = sub == i, onClick = { onSub(i) },
-                    shape = SegmentedButtonDefaults.itemShape(i, 2), label = { Text(s) },
+                    shape = SegmentedButtonDefaults.itemShape(i, 3), label = { Text(s, maxLines = 1) },
                 )
             }
         }
@@ -107,8 +108,10 @@ fun InfoScreen(
                 ResumoRenda(st.data.perfil, st.month)
                 Spacer(Modifier.height(24.dp))
             }
-        } else {
+        } else if (sub == 1) {
             ContasList(st.data, st.month, onEditConta)
+        } else {
+            planilha()
         }
     }
 }

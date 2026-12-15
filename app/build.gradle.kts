@@ -7,6 +7,9 @@ plugins {
 val buildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
 
 android {
+    // O Apps Script da planilha vai junto no app (botão "Copiar script").
+    sourceSets["main"].assets.srcDirs("src/main/assets", "../apps-script")
+
     namespace = "com.fabeta.minhasfinancas"
     compileSdk = 35
 
@@ -71,4 +74,5 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

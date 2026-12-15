@@ -11,7 +11,20 @@ import com.fabeta.minhasfinancas.data.Json
 import com.fabeta.minhasfinancas.data.Lancamento
 import com.fabeta.minhasfinancas.data.Perfil
 import com.fabeta.minhasfinancas.data.Storage
+import com.fabeta.minhasfinancas.data.Planilha
+import com.fabeta.minhasfinancas.data.PlanilhaConfig
+import com.fabeta.minhasfinancas.data.PlanilhaEnvio
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.security.SecureRandom
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,6 +39,7 @@ data class UiState(
     val period: Int = 0, // meses a partir do atual (negativo = passado)
     val categoryFilter: String? = null,
     val message: String? = null,
+    val enviando: Boolean = false,
 ) {
     val month: YearMonth get() = YearMonth.now().plusMonths(period.toLong())
 }
@@ -39,13 +53,109 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val d = withContext(Dispatchers.IO) { storage.load() }
             _state.update { it.copy(data = d, loaded = true) }
+            // Ficou algo sem enviar para a planilha (ex.: sem internet)? Tenta ao abrir o app.
+            if (d.planilha.conectada && d.planilha.pendente) agendarEnvio(1000)
         }
     }
 
+    /** Toda mudança nos dados salva no celular e, se houver planilha conectada, atualiza a planilha. */
     private fun edit(block: (AppData) -> AppData) {
+        editSemEnvio(block)
+        if (_state.value.data.planilha.conectada) {
+            editSemEnvio { it.copy(planilha = it.planilha.copy(pendente = true)) }
+            agendarEnvio()
+        }
+    }
+
+    private fun editSemEnvio(block: (AppData) -> AppData) {
         _state.update { it.copy(data = block(it.data)) }
         val snapshot = _state.value.data
         viewModelScope.launch(Dispatchers.IO) { storage.save(snapshot) }
+    }
+
+    // ---------------------------------------------------------------- planilha (opcional)
+
+    private var envioJob: Job? = null
+    private val envioMutex = Mutex()
+
+    /** Espera um instante (para juntar várias mudanças seguidas) e envia. */
+    private fun agendarEnvio(espera: Long = 2000) {
+        envioJob?.cancel()
+        envioJob = viewModelScope.launch {
+            delay(espera)
+            enviarPlanilha(manual = false)
+        }
+    }
+
+    fun enviarAgora() {
+        envioJob?.cancel()
+        viewModelScope.launch { enviarPlanilha(manual = true) }
+    }
+
+    private suspend fun enviarPlanilha(manual: Boolean) {
+        envioMutex.withLock {
+            val cfg = _state.value.data.planilha
+            if (!cfg.conectada) return
+            _state.update { it.copy(enviando = true) }
+            val d = _state.value.data
+            val resultado = withContext(Dispatchers.IO) {
+                runCatching {
+                    val corpo = PlanilhaEnvio.payload(Planilha.abas(d), cfg.token)
+                    val r = PlanilhaEnvio.enviar(cfg.url, corpo)
+                    if (!r.optBoolean("ok")) throw IOException(r.optString("error").ifBlank { "A planilha recusou os dados." })
+                }
+            }
+            val agora = LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd/MM/yyyy 'às' HH:mm"))
+            // Se algo mudou durante o envio, continua pendente (o próximo envio já está agendado).
+            val mudouNoMeio = _state.value.data !== d && _state.value.data.copy(planilha = d.planilha) != d
+            editSemEnvio {
+                it.copy(
+                    planilha = it.planilha.copy(
+                        ultimoEnvio = if (resultado.isSuccess) agora else it.planilha.ultimoEnvio,
+                        erro = resultado.exceptionOrNull()?.let { e -> mensagemErro(e) } ?: "",
+                        pendente = resultado.isFailure || mudouNoMeio,
+                    )
+                )
+            }
+            _state.update { it.copy(enviando = false) }
+            if (manual) {
+                _state.update {
+                    it.copy(message = if (resultado.isSuccess) "Planilha atualizada." else "Não deu para atualizar: " + mensagemErro(resultado.exceptionOrNull()!!))
+                }
+            }
+        }
+    }
+
+    private fun mensagemErro(e: Throwable): String = when (e) {
+        is UnknownHostException -> "sem internet. O app tenta de novo na próxima mudança ou ao abrir."
+        is SocketTimeoutException -> "a planilha demorou para responder. Tente de novo."
+        else -> e.message ?: "erro desconhecido."
+    }
+
+    fun setPlanilhaUrl(url: String) = editSemEnvio { it.copy(planilha = it.planilha.copy(url = url.trim(), erro = "")) }
+
+    /** Gera a senha que vai dentro do script (uma vez só). */
+    fun garantirToken() {
+        if (_state.value.data.planilha.token.isNotBlank()) return
+        val abc = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+        val rnd = SecureRandom()
+        val t = (1..24).map { abc[rnd.nextInt(abc.length)] }.joinToString("")
+        editSemEnvio { it.copy(planilha = it.planilha.copy(token = t)) }
+    }
+
+    fun desconectarPlanilha() = editSemEnvio { it.copy(planilha = PlanilhaConfig(token = it.planilha.token)) }
+
+    fun testarPlanilha() {
+        val cfg = _state.value.data.planilha
+        viewModelScope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { PlanilhaEnvio.testar(cfg.url, cfg.token) } }
+            val msg = r.fold(
+                { j -> if (j.optBoolean("ok")) "Conectado à planilha \"${j.optString("planilha")}\"." else "A planilha respondeu: " + j.optString("error") },
+                { e -> "Não conectou: " + mensagemErro(e) },
+            )
+            _state.update { it.copy(message = msg) }
+            if (r.getOrNull()?.optBoolean("ok") == true) enviarPlanilha(manual = true)
+        }
     }
 
     fun setPerfil(p: Perfil) = edit { it.copy(perfil = p) }
@@ -105,6 +215,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectPeriod(p: Int) = _state.update { it.copy(period = p) }
     fun setCategoryFilter(cat: String?) = _state.update { it.copy(categoryFilter = cat) }
+    fun aviso(m: String) = _state.update { it.copy(message = m) }
     fun dismissMessage() = _state.update { it.copy(message = null) }
 
     fun exportar(uri: Uri) {
@@ -130,11 +241,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (d == null) {
                 _state.update { it.copy(message = "Esse arquivo não é um backup do Minhas Finanças.") }
             } else {
-                edit { d }
+                edit { atual -> d.copy(planilha = if (d.planilha.conectada) d.planilha else atual.planilha) }
                 _state.update { it.copy(message = "Backup restaurado: ${d.contas.size} contas e ${d.lancamentos.size} lançamentos.") }
             }
         }
     }
 
-    fun apagarTudo() = edit { AppData() }
+    fun apagarTudo() = edit { AppData(planilha = it.planilha) }
 }

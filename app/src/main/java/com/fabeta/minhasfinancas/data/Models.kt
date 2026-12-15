@@ -179,6 +179,7 @@ data class AppData(
     val lancamentos: List<Lancamento> = emptyList(),
     val configurado: Boolean = false,
     val cartoes: List<Cartao> = emptyList(),
+    val planilha: PlanilhaConfig = PlanilhaConfig(),
 ) {
     /** Lançamentos do mês, incluindo os que se repetem. */
     fun lancamentosDoMes(ym: YearMonth): List<Lancamento> = lancamentos.mapNotNull { it.em(ym) }
@@ -236,6 +237,10 @@ object Json {
                     put(JSONObject().put("id", c.id).put("nome", c.nome).put("limite", c.limite)
                         .put("diaFechamento", c.diaFechamento).put("diaVencimento", c.diaVencimento))
                 }
+            })
+            put("planilha", JSONObject().apply {
+                put("url", d.planilha.url); put("token", d.planilha.token); put("ultimoEnvio", d.planilha.ultimoEnvio)
+                put("erro", d.planilha.erro); put("pendente", d.planilha.pendente)
             })
             put("lancamentos", JSONArray().apply {
                 d.lancamentos.forEach { l ->
@@ -323,7 +328,11 @@ object Json {
                 Cartao(c.optString("id").ifBlank { novoId() }, c.optString("nome"), c.d("limite"), c.optInt("diaFechamento"), c.optInt("diaVencimento"))
             }
         } ?: emptyList()
-        return AppData(perfil, contas, lanc, o.optBoolean("configurado", contas.isNotEmpty() || lanc.isNotEmpty()), cartoes)
+        val pl = o.optJSONObject("planilha")
+        val planilha = if (pl == null) PlanilhaConfig() else PlanilhaConfig(
+            pl.optString("url"), pl.optString("token"), pl.optString("ultimoEnvio"), pl.optString("erro"), pl.optBoolean("pendente"),
+        )
+        return AppData(perfil, contas, lanc, o.optBoolean("configurado", contas.isNotEmpty() || lanc.isNotEmpty()), cartoes, planilha)
     }
 }
 

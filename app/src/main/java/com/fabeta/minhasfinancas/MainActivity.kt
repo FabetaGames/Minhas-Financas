@@ -57,6 +57,7 @@ import com.fabeta.minhasfinancas.ui.screens.InfoScreen
 import com.fabeta.minhasfinancas.ui.screens.InicioScreen
 import com.fabeta.minhasfinancas.ui.screens.LancamentoDialog
 import com.fabeta.minhasfinancas.ui.screens.LancamentosScreen
+import com.fabeta.minhasfinancas.ui.screens.PlanilhaScreen
 import com.fabeta.minhasfinancas.ui.screens.ResumoScreen
 import com.fabeta.minhasfinancas.ui.screens.novoLancamento
 import com.fabeta.minhasfinancas.ui.theme.FinancasTheme
@@ -202,7 +203,13 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
                     onAbrirInfo = { tabName = Tab.INFO.name; infoSub = 0 },
                 )
                 Tab.LEDGER -> LancamentosScreen(st, onCategoryFilter = vm::setCategoryFilter, onEdit = abrirLanc, onEditCartao = { editCartao = (it ?: Cartao()) to (it == null) })
-                Tab.INFO -> InfoScreen(st, infoSub, { infoSub = it }, vm::setPerfil) { editConta = it to false }
+                Tab.INFO -> InfoScreen(st, infoSub, { infoSub = it }, vm::setPerfil, { editConta = it to false }) {
+                    PlanilhaScreen(
+                        cfg = st.data.planilha, enviando = st.enviando,
+                        onGarantirToken = vm::garantirToken, onUrl = vm::setPlanilhaUrl, onTestar = vm::testarPlanilha,
+                        onEnviar = vm::enviarAgora, onDesconectar = vm::desconectarPlanilha, onAviso = vm::aviso,
+                    )
+                }
                 Tab.SETTINGS -> AjustesScreen(st, vm::exportar, vm::importar, vm::apagarTudo)
             }
         }
