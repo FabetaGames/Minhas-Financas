@@ -25,6 +25,7 @@ object PlanilhaEnvio {
                                         null -> put(JSONObject.NULL)
                                         is Double -> put(Math.round(v * 100) / 100.0)
                                         is Int -> put(v)
+                                        is java.time.LocalDate -> put("=DATE(${v.year},${v.monthValue},${v.dayOfMonth})")
                                         else -> put(v.toString())
                                     }
                                 }

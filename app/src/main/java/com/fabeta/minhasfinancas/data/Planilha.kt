@@ -36,7 +36,7 @@ data class Estilo(
 
 data class Aba(
     val nome: String,
-    val valores: List<List<Any?>>, // String (com "=" vira fórmula; "'" força texto), Double, Int ou null
+    val valores: List<List<Any?>>, // String (com "=" vira fórmula; "'" força texto), Double, Int, LocalDate ou null
     val estilos: List<Estilo>,
     val larguras: Map<Int, Int>, // coluna (1 = A) -> pixels
     val congelar: Int = 0,
@@ -77,7 +77,9 @@ object Planilha {
         else "$base • $titulo"
     }
 
-    private fun dataFormula(d: LocalDate) = "=DATE(${d.year},${d.monthValue},${d.dayOfMonth})"
+    // Datas vão como LocalDate: cada forma de envio converte do jeito certo
+    // (API do Google: número de série; Apps Script: fórmula DATE em inglês).
+    private fun dataFormula(d: LocalDate): LocalDate = d
 
     /** Grade que cresce sozinha conforme as células são preenchidas. */
     private class Grade {

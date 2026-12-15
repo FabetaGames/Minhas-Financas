@@ -115,6 +115,8 @@ object GoogleSheets {
                         null -> null
                         is Double -> JSONObject().put("numberValue", Math.round(v * 100) / 100.0)
                         is Int -> JSONObject().put("numberValue", v)
+                        // Data como número de série (dias desde 30/12/1899): não depende do idioma da planilha.
+                        is java.time.LocalDate -> JSONObject().put("numberValue", java.time.temporal.ChronoUnit.DAYS.between(java.time.LocalDate.of(1899, 12, 30), v).toDouble())
                         else -> v.toString().let { s ->
                             when {
                                 s.startsWith("=") -> JSONObject().put("formulaValue", s)

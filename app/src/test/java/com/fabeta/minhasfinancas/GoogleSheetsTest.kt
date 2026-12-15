@@ -46,6 +46,14 @@ class GoogleSheetsTest {
         assertTrue("updateDimensionProperties" in tipos)
     }
 
+    @Test fun dataViraNumeroDeSerie() {
+        val a = Aba("x", listOf(listOf(java.time.LocalDate.of(2026, 12, 15))), emptyList(), emptyMap())
+        val reqs = GoogleSheets.pedidos(listOf(a), emptyList(), emptyList())
+        val cel = (0 until reqs.length()).map { reqs.getJSONObject(it) }.first { it.has("updateCells") && it.getJSONObject("updateCells").has("rows") }
+            .getJSONObject("updateCells").getJSONArray("rows").getJSONObject(0).getJSONArray("values").getJSONObject(0)
+        assertEquals(46371.0, cel.getJSONObject("userEnteredValue").getDouble("numberValue"), 0.001) // 15/12/2026
+    }
+
     @Test fun planilhaExistente() {
         // Já tem a aba info (com 2 regras de cor), uma aba do app que sumiu e uma aba feita à mão.
         val reqs = GoogleSheets.pedidos(
