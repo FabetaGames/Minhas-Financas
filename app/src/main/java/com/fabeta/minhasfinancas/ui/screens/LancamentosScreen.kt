@@ -57,6 +57,8 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import com.fabeta.minhasfinancas.data.Cartao
+import com.fabeta.minhasfinancas.data.Cartoes
 import com.fabeta.minhasfinancas.data.Kind
 import com.fabeta.minhasfinancas.data.Lancamento
 import com.fabeta.minhasfinancas.data.gerarParcelas
@@ -102,7 +104,10 @@ fun LancamentosScreen(
     st: UiState,
     onCategoryFilter: (String?) -> Unit,
     onEdit: (Lancamento) -> Unit,
+    onEditCartao: (Cartao?) -> Unit,
 ) {
+    var cartaoSel by rememberSaveable { mutableStateOf<String?>(null) }
+    val resumos = remember(st.data, st.month) { st.data.cartoes.map { Cartoes.resumo(st.data, it, st.month) } }
     var query by rememberSaveable { mutableStateOf("") }
     var kindFilter by rememberSaveable { mutableIntStateOf(0) } // 0 todos, 1 receitas, 2 despesas
     var onlyMonth by rememberSaveable { mutableStateOf(true) }
@@ -110,13 +115,14 @@ fun LancamentosScreen(
     val all = st.data.lancamentos
     val cat = st.categoryFilter
 
-    val list = remember(all, query, kindFilter, onlyMonth, month, cat) {
+    val list = remember(all, query, kindFilter, onlyMonth, month, cat, cartaoSel) {
         val q = norm(query)
         // Horas extras aparecem no dia trabalhado; o resto, na data em que vence.
         (if (onlyMonth) st.data.lancamentosDoMes(month).filterNot { it.horaExtra } + all.filter { it.horaExtra && YearMonth.from(it.data) == month }
         else all).filter { t ->
                 (kindFilter == 0 || (kindFilter == 1 && t.kind == Kind.INCOME) || (kindFilter == 2 && t.kind == Kind.EXPENSE)) &&
                 (cat == null || t.categoria == cat) &&
+                (cartaoSel == null || t.conta.trim().equals(cartaoSel!!.trim(), ignoreCase = true)) &&
                 (q.isEmpty() || norm(t.descricao + " " + t.categoria + " " + t.conta).contains(q))
         }.sortedWith(compareByDescending<Lancamento> { diaDaLista(it) }.thenByDescending { it.id })
     }
@@ -138,6 +144,7 @@ fun LancamentosScreen(
             singleLine = true,
             shape = RoundedCornerShape(16.dp),
         )
+        CartoesRow(resumos, month, cartaoSel, { cartaoSel = it }, { onEditCartao(it) }, { onEditCartao(null) })
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -252,6 +259,7 @@ fun LancamentoDialog(
     sugestoesConta: List<String>,
     mes: YearMonth?, // mês da ocorrência tocada (para os que repetem)
     valorHoraPadrao: Double,
+    cartoes: List<Cartao>,
     proximoSalario: (LocalDate) -> LocalDate?,
     onSave: (List<Lancamento>) -> Unit,
     onDelete: () -> Unit,
@@ -310,9 +318,11 @@ fun LancamentoDialog(
     }
 
     val despesa = l.kind == Kind.EXPENSE
+    val cartao = if (despesa) cartoes.firstOrNull { it.eh(l.conta) } else null
+    val vencCartao = cartao?.vencimentoDaCompra(l.data)
     val gerar: () -> List<Lancamento> = {
         val base = l.copy(descricao = l.descricao.trim(), categoria = l.categoria.trim(), conta = l.conta.trim())
-        val venc = if (temVencimento) diaVenc else null
+        val venc = if (vencCartao != null) vencCartao.dayOfMonth else if (temVencimento) diaVenc else null
         if (!novo) listOf(base)
         else if (repeticao == 2 || repeticao == 3) {
             listOf(gerarRecorrente(base.copy(vencimento = null), if (repeticao == 2) nMeses.coerceAtLeast(1) else null, venc))
@@ -322,6 +332,7 @@ fun LancamentoDialog(
                 base.copy(vencimento = null), n,
                 total = if (n > 1 && valorTotal) base.valor else null,
                 diaVencimento = venc,
+                primeiroVencimento = vencCartao, // compra no cartão: vence com a fatura
             )
         }
     }
@@ -433,11 +444,13 @@ fun LancamentoDialog(
                     if (repeticao == 3) {
                         SmallNote(if (despesa) "Para descontos e gastos que se repetem até você encerrar." else "Para rendas que entram todo mês até você encerrar.")
                     }
-                    SwitchRow(
+                    if (vencCartao != null) {
+                        SmallNote("No ${cartao!!.nome}: entra na fatura que vence em ${dataCurta(vencCartao)}.")
+                    } else SwitchRow(
                         if (despesa) "Tem dia de vencimento" else "Tem dia certo para receber", temVencimento, { temVencimento = it },
                         if (despesa) "Ex.: fatura do cartão, boleto" else null,
                     )
-                    if (temVencimento) {
+                    if (temVencimento && vencCartao == null) {
                         DayField(if (despesa) "Dia do vencimento" else "Dia do recebimento", diaVenc, { diaVenc = it })
                     }
                     if (previa.isNotEmpty() && (repeticao != 0 || temVencimento)) {
@@ -502,9 +515,11 @@ fun LancamentoDialog(
                     singleLine = true, placeholder = { Text("Pix, dinheiro, NuBank…") },
                     modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
                 )
-                if (sugestoesConta.isNotEmpty()) {
+                val opcoesPagamento = (if (despesa) cartoes.map { it.nome } else emptyList()) +
+                    sugestoesConta.filter { s -> cartoes.none { it.eh(s) } }.take(6)
+                if (opcoesPagamento.isNotEmpty()) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        sugestoesConta.take(6).forEach { c ->
+                        opcoesPagamento.forEach { c ->
                             FilterChip(selected = l.conta == c, onClick = { l = l.copy(conta = if (l.conta == c) "" else c) }, label = { Text(c) })
                         }
                     }

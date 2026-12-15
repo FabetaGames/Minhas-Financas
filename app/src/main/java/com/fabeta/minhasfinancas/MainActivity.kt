@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.fabeta.minhasfinancas.data.Cartao
 import com.fabeta.minhasfinancas.data.Conta
 import com.fabeta.minhasfinancas.data.Lancamento
 import com.fabeta.minhasfinancas.data.Pagamentos
@@ -50,6 +51,7 @@ import com.fabeta.minhasfinancas.ui.AppViewModel
 import com.fabeta.minhasfinancas.ui.IconStore
 import com.fabeta.minhasfinancas.ui.brl
 import com.fabeta.minhasfinancas.ui.screens.AjustesScreen
+import com.fabeta.minhasfinancas.ui.screens.CartaoDialog
 import com.fabeta.minhasfinancas.ui.screens.ContaDialog
 import com.fabeta.minhasfinancas.ui.screens.InfoScreen
 import com.fabeta.minhasfinancas.ui.screens.InicioScreen
@@ -102,6 +104,7 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
         editLanc = Triple(orig, false, YearMonth.from(l.quando))
     }
     val snackbar = remember { SnackbarHostState() }
+    var editCartao by remember { mutableStateOf<Pair<Cartao, Boolean>?>(null) }
 
     LaunchedEffect(st.message) {
         st.message?.let {
@@ -121,10 +124,20 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
             onDismiss = { editConta = null },
         )
     }
+    editCartao?.let { (c, novo) ->
+        CartaoDialog(
+            inicial = c, novo = novo,
+            nomesUsados = st.data.cartoes.map { it.nome },
+            onSave = { vm.salvarCartao(it); editCartao = null },
+            onDelete = { vm.excluirCartao(c.id); editCartao = null },
+            onDismiss = { editCartao = null },
+        )
+    }
     editLanc?.let { (l, novo, mes) ->
         LancamentoDialog(
             inicial = l, novo = novo, mes = mes,
             valorHoraPadrao = Salario.valorHora(d.perfil),
+            cartoes = d.cartoes,
             proximoSalario = { Pagamentos.proximoSalario(d.perfil, it) },
             sugestoesConta = (d.lancamentos.map { it.conta } + d.contas.map { it.origem })
                 .filter { it.isNotBlank() }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key },
@@ -188,7 +201,7 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
                     onEditLancamento = abrirLanc,
                     onAbrirInfo = { tabName = Tab.INFO.name; infoSub = 0 },
                 )
-                Tab.LEDGER -> LancamentosScreen(st, onCategoryFilter = vm::setCategoryFilter, onEdit = abrirLanc)
+                Tab.LEDGER -> LancamentosScreen(st, onCategoryFilter = vm::setCategoryFilter, onEdit = abrirLanc, onEditCartao = { editCartao = (it ?: Cartao()) to (it == null) })
                 Tab.INFO -> InfoScreen(st, infoSub, { infoSub = it }, vm::setPerfil) { editConta = it to false }
                 Tab.SETTINGS -> AjustesScreen(st, vm::exportar, vm::importar, vm::apagarTudo)
             }

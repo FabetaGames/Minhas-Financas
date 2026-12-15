@@ -148,11 +148,37 @@ data class Lancamento(
     val titulo: String get() = descricao.ifBlank { if (horaExtra) "Horas extras" else null } ?: descricao.ifBlank { categoria.ifBlank { if (kind == Kind.INCOME) "Receita" else "Despesa" } }
 }
 
+/** Cartão de crédito: as compras "pagas com" ele (pelo nome) usam o limite até vencerem. */
+data class Cartao(
+    val id: String = novoId(),
+    val nome: String = "",
+    val limite: Double = 0.0, // 0 = não informado
+    val diaFechamento: Int = 0, // 0 = não informado
+    val diaVencimento: Int = 0,
+) {
+    fun eh(nomeConta: String) = nomeConta.trim().equals(nome.trim(), ignoreCase = true) && nome.isNotBlank()
+
+    /** Vencimento da fatura em que cai uma compra feita em `compra`, ou null se o dia não foi informado. */
+    fun vencimentoDaCompra(compra: LocalDate): LocalDate? {
+        if (diaVencimento !in 1..31) return null
+        val ym = YearMonth.from(compra)
+        if (diaFechamento !in 1..31) {
+            // Sem fechamento: vence no próximo dia de vencimento a partir da compra.
+            val v = ym.atDay(diaVencimento.coerceAtMost(ym.lengthOfMonth()))
+            return if (!v.isBefore(compra)) v else ym.plusMonths(1).let { it.atDay(diaVencimento.coerceAtMost(it.lengthOfMonth())) }
+        }
+        val fechaEm = if (compra.dayOfMonth <= diaFechamento.coerceAtMost(ym.lengthOfMonth())) ym else ym.plusMonths(1)
+        val venceEm = if (diaVencimento > diaFechamento) fechaEm else fechaEm.plusMonths(1)
+        return venceEm.atDay(diaVencimento.coerceAtMost(venceEm.lengthOfMonth()))
+    }
+}
+
 data class AppData(
     val perfil: Perfil = Perfil(),
     val contas: List<Conta> = emptyList(),
     val lancamentos: List<Lancamento> = emptyList(),
     val configurado: Boolean = false,
+    val cartoes: List<Cartao> = emptyList(),
 ) {
     /** Lançamentos do mês, incluindo os que se repetem. */
     fun lancamentosDoMes(ym: YearMonth): List<Lancamento> = lancamentos.mapNotNull { it.em(ym) }
@@ -203,6 +229,12 @@ object Json {
                         put("inicio", k.inicio.toString()); put("parcelas", k.parcelas); put("bloco", k.bloco)
                         put("origem", k.origem); put("categoria", k.categoria); put("pagos", JSONArray(k.pagos.toList()))
                     })
+                }
+            })
+            put("cartoes", JSONArray().apply {
+                d.cartoes.forEach { c ->
+                    put(JSONObject().put("id", c.id).put("nome", c.nome).put("limite", c.limite)
+                        .put("diaFechamento", c.diaFechamento).put("diaVencimento", c.diaVencimento))
                 }
             })
             put("lancamentos", JSONArray().apply {
@@ -285,7 +317,13 @@ object Json {
                 }.getOrNull()
             }
         } ?: emptyList()
-        return AppData(perfil, contas, lanc, o.optBoolean("configurado", contas.isNotEmpty() || lanc.isNotEmpty()))
+        val cartoes = o.optJSONArray("cartoes")?.let { arr ->
+            (0 until arr.length()).map { i ->
+                val c = arr.getJSONObject(i)
+                Cartao(c.optString("id").ifBlank { novoId() }, c.optString("nome"), c.d("limite"), c.optInt("diaFechamento"), c.optInt("diaVencimento"))
+            }
+        } ?: emptyList()
+        return AppData(perfil, contas, lanc, o.optBoolean("configurado", contas.isNotEmpty() || lanc.isNotEmpty()), cartoes)
     }
 }
 
@@ -294,7 +332,7 @@ object Json {
  * quando `base.valor` já é o valor de cada parcela. Com `diaVencimento`, a 1ª parcela vence nesse dia
  * no mês da compra (ou no mês seguinte, se o dia já passou) e as outras nos meses seguintes.
  */
-fun gerarParcelas(base: Lancamento, n: Int, total: Double?, diaVencimento: Int?): List<Lancamento> {
+fun gerarParcelas(base: Lancamento, n: Int, total: Double?, diaVencimento: Int?, primeiroVencimento: LocalDate? = null): List<Lancamento> {
     val qtd = n.coerceAtLeast(1)
     val porParcela = if (total != null) Math.floor(total / qtd * 100) / 100 else base.valor
     val ultima = if (total != null) Math.round((total - porParcela * (qtd - 1)) * 100) / 100.0 else base.valor
@@ -305,6 +343,8 @@ fun gerarParcelas(base: Lancamento, n: Int, total: Double?, diaVencimento: Int?)
     }
     return (0 until qtd).map { k ->
         val venc = when {
+            primeiroVencimento != null -> YearMonth.from(primeiroVencimento).plusMonths(k.toLong())
+                .let { ym -> ym.atDay(primeiroVencimento.dayOfMonth.coerceAtMost(ym.lengthOfMonth())) }
             primeiro != null -> primeiro.plusMonths(k.toLong()).let { ym -> ym.atDay(diaVencimento!!.coerceAtMost(ym.lengthOfMonth())) }
             qtd > 1 -> base.data.plusMonths(k.toLong())
             else -> null

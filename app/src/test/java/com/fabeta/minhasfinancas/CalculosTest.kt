@@ -1,6 +1,8 @@
 package com.fabeta.minhasfinancas
 
 import com.fabeta.minhasfinancas.data.AppData
+import com.fabeta.minhasfinancas.data.Cartao
+import com.fabeta.minhasfinancas.data.Cartoes
 import com.fabeta.minhasfinancas.data.Conta
 import com.fabeta.minhasfinancas.data.Frequencia
 import com.fabeta.minhasfinancas.data.Kind
@@ -199,5 +201,38 @@ class CalculosTest {
         assertEquals(53.42, jan[0].entrada - semHe[0].entrada, e)
         assertEquals(semHe[0].entrada, Plano.blocos(d, YearMonth.of(2026, 12)).let { Plano.blocos(d.copy(lancamentos = emptyList()), YearMonth.of(2026, 12))[0].entrada }, e)
         assertEquals("Horas extras", l.titulo)
+    }
+
+    @Test fun faturaDoCartao() {
+        // Fecha dia 3, vence dia 10
+        val c = Cartao(nome = "Cartão NuBank", limite = 2000.0, diaFechamento = 3, diaVencimento = 10)
+        assertEquals(LocalDate.of(2027, 1, 10), c.vencimentoDaCompra(LocalDate.of(2027, 1, 2)))
+        assertEquals(LocalDate.of(2027, 2, 10), c.vencimentoDaCompra(LocalDate.of(2027, 1, 4))) // depois do fechamento
+        // Fecha dia 25, vence dia 5 do mês seguinte
+        val m = Cartao(nome = "Mercado Pago", diaFechamento = 25, diaVencimento = 5)
+        assertEquals(LocalDate.of(2027, 1, 5), m.vencimentoDaCompra(LocalDate.of(2026, 12, 20)))
+        assertEquals(LocalDate.of(2027, 2, 5), m.vencimentoDaCompra(LocalDate.of(2026, 12, 26)))
+    }
+
+    @Test fun limiteDisponivel() {
+        val hoje = LocalDate.of(2026, 12, 15)
+        val c = Cartao(nome = "Cartão NuBank", limite = 2000.0, diaFechamento = 3, diaVencimento = 10)
+        // TV de 1.200 em 4x comprada hoje: 1ª vence em 10/01 (fatura de janeiro)
+        val tv = gerarParcelas(
+            Lancamento(data = hoje, descricao = "TV", valor = 1200.0, conta = "cartão nubank"), 4, 1200.0, null,
+            primeiroVencimento = c.vencimentoDaCompra(hoje),
+        )
+        assertEquals(LocalDate.of(2027, 1, 10), tv[0].quando)
+        // Compra antiga já vencida não usa limite
+        val velha = Lancamento(data = LocalDate.of(2026, 11, 1), valor = 500.0, conta = "Cartão NuBank", vencimento = LocalDate.of(2026, 12, 10))
+        // Assinatura todo mês no cartão
+        val stream = gerarRecorrente(Lancamento(data = LocalDate.of(2026, 10, 1), valor = 40.0, conta = "Cartão NuBank"), null, 20)
+        // Conta parcelada da aba Info no mesmo cartão: parcela 2 de 3 em dezembro, não paga
+        val celular = Conta(nome = "Celular", valor = 100.0, tipo = TipoConta.PARCELADA, inicio = YearMonth.of(2026, 11), parcelas = 3, origem = "Cartão NuBank")
+        val d = AppData(lancamentos = tv + velha + stream, contas = listOf(celular), cartoes = listOf(c), configurado = true)
+        val r = Cartoes.resumo(d, c, YearMonth.of(2027, 1), hoje)
+        assertEquals(1200.0 + 40.0 + 200.0, r.emAberto, e) // TV inteira + assinatura de 20/12 + 2 parcelas do celular
+        assertEquals(2000.0 - 1440.0, r.disponivel, e)
+        assertEquals(300.0 + 40.0 + 100.0, r.fatura, e) // janeiro: 1ª da TV + assinatura + última do celular
     }
 }

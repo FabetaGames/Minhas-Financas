@@ -136,13 +136,14 @@ fun NumberField(label: String, value: Double, onChange: (Double) -> Unit, modifi
 }
 
 @Composable
-fun DayField(label: String, value: Int, onChange: (Int) -> Unit, modifier: Modifier = Modifier) {
-    var text by remember { mutableStateOf(value.toString()) }
+fun DayField(label: String, value: Int, onChange: (Int) -> Unit, modifier: Modifier = Modifier, allowEmpty: Boolean = false) {
+    var text by remember { mutableStateOf(if (value > 0) value.toString() else "") }
     OutlinedTextField(
         value = text,
         onValueChange = { t ->
             val clean = t.filter { it.isDigit() }.take(2)
             text = clean
+            if (clean.isEmpty() && allowEmpty) onChange(0)
             clean.toIntOrNull()?.let { if (it in 1..31) onChange(it) }
         },
         label = { Text(label) },

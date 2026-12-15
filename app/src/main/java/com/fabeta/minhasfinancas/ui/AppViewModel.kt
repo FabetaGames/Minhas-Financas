@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.fabeta.minhasfinancas.data.AppData
+import com.fabeta.minhasfinancas.data.Cartao
 import com.fabeta.minhasfinancas.data.Conta
 import com.fabeta.minhasfinancas.data.Json
 import com.fabeta.minhasfinancas.data.Lancamento
@@ -86,6 +87,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (it.id != id) it else if (ym <= it.inicioMes) null else it.copy(fim = ym.minusMonths(1))
         })
     }
+
+    /** Salva o cartão. Se o nome mudou, atualiza os lançamentos e contas que usavam o nome antigo. */
+    fun salvarCartao(c: Cartao) = edit { d ->
+        val antigo = d.cartoes.firstOrNull { it.id == c.id }
+        val renomear: (String) -> String = { n -> if (antigo != null && antigo.eh(n) && antigo.nome != c.nome) c.nome else n }
+        d.copy(
+            cartoes = if (antigo != null) d.cartoes.map { if (it.id == c.id) c else it } else d.cartoes + c,
+            lancamentos = d.lancamentos.map { it.copy(conta = renomear(it.conta)) },
+            contas = d.contas.map { it.copy(origem = renomear(it.origem)) },
+        )
+    }
+
+    fun excluirCartao(id: String) = edit { d -> d.copy(cartoes = d.cartoes.filterNot { it.id == id }) }
 
     fun excluirGrupo(grupo: String) = edit { d -> d.copy(lancamentos = d.lancamentos.filterNot { it.grupo == grupo }) }
 
